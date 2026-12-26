@@ -17,7 +17,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.1.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.2.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -41,8 +41,8 @@ if let first = people.first {
 ```
 
 Port 5000 has no auth and acts as an admin, so keep it off your network. On the authenticated port (8971), log in
-with a Frigate user. The client logs in on the first 401 and once more when the token expires. Calls that hit a 401 at the same time
-share one login, since Frigate rate limits `/api/login`.
+with a Frigate user. The client logs in on the first 401 and once more when the token expires. Calls that hit a 401 at
+the same time share one login, since Frigate rate limits `/api/login`.
 
 ```swift
 let frigate = try FrigateClient("https://nvr.example.com:8971", auth: .login(user: "viewer", password: password))
@@ -62,10 +62,11 @@ Behind a reverse proxy with basic auth, use `.basic(user:password:)`. A token fr
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingClipURL` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
-| Anything else | `request`, `getJSON`, `url` |
+| Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |
 
 Fields this version doesn't model are kept in each type's `extra` dictionary, so a newer Frigate doesn't break
-decoding. Times are `Timestamp` values (Unix seconds, the way Frigate sends them) and convert to `Date`.
+decoding. `Severity` works the same way: a value this version doesn't know keeps its raw string and has
+`isKnown == false`. Times are `Timestamp` values (Unix seconds, the way Frigate sends them) and convert to `Date`.
 
 Clips can be large. `download(_:to:)` streams one to a file with the client's auth:
 

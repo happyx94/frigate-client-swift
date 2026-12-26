@@ -101,7 +101,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(
             r.rawQuery,
             "cameras=cam_a%2Ccam_b&labels=person&after=1734567000.25&limit=50&has_snapshot=1&include_thumbnails=0")
-        XCTAssertEqual(r.header("User-Agent"), "frigate-client-swift/0.1.0")
+        XCTAssertEqual(r.header("User-Agent"), "frigate-client-swift/\(FrigateClient.libraryVersion)")
         XCTAssertNil(r.header("Authorization"))
     }
 
@@ -377,6 +377,15 @@ final class ClientTests: XCTestCase {
         await assertThrows(try await d.login(user: "u", password: "p")) { XCTAssertEqual($0, .noToken) }
         StubProtocol.reset { _ in .init(200, headers: ["Set-Cookie": "other=plain; Path=/"]) }
         await assertThrows(try await d.login(user: "u", password: "p")) { XCTAssertEqual($0, .noToken) }
+    }
+
+    func testRequestWithResponse() async throws {
+        StubProtocol.reset { _ in .init(201, #"{"ok":true}"#, headers: ["X-Test": "yes"]) }
+        let (data, response) = try await stubClient().requestWithResponse("POST", "/things", json: .object([:]))
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"ok":true}"#)
+        XCTAssertEqual(response.statusCode, 201)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "X-Test"), "yes")
+        XCTAssertEqual(StubProtocol.requests.first?.header("User-Agent"), "frigate-client-swift/\(FrigateClient.libraryVersion)")
     }
 
     func testBasePathPrefix() async throws {

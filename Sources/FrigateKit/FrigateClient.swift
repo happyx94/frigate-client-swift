@@ -45,8 +45,11 @@ public final class FrigateClient: Sendable {
     /// The default name of Frigate's session cookie.
     public static let defaultCookieName = "frigate_token"
 
+    /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
+    public static let libraryVersion = "0.2.0"
+
     /// The default User-Agent.
-    public static let defaultUserAgent = "frigate-client-swift/0.1.0"
+    public static let defaultUserAgent = "frigate-client-swift/\(libraryVersion)"
 
     /// The API root, ending in `/api`.
     public let baseURL: URL
@@ -260,6 +263,16 @@ public final class FrigateClient: Sendable {
         _ method: String, _ path: String, query: [(String, String)] = [], json body: JSONValue? = nil
     ) async throws -> Data {
         try await send(method, path, query: query, body: body).0
+    }
+
+    /// Like ``request(_:_:query:json:)``, but also returns the response, for its headers and exact status.
+    ///
+    /// Non-2xx answers still throw, so the status is always 2xx. After a same-origin redirect, the response is the
+    /// final one.
+    public func requestWithResponse(
+        _ method: String, _ path: String, query: [(String, String)] = [], json body: JSONValue? = nil
+    ) async throws -> (data: Data, response: HTTPURLResponse) {
+        try await send(method, path, query: query, body: body)
     }
 
     /// GETs a path and decodes the JSON response.

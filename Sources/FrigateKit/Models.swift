@@ -1,16 +1,37 @@
 import Foundation
 
-/// How serious a review item is.
-public enum Severity: String, Sendable, Hashable, Codable, CaseIterable {
-    case alert
-    case detection
-    /// A value this version doesn't know. Never sent as a filter.
-    case unknown
+/// How serious a review item is: ``alert`` or ``detection``.
+///
+/// Values this version doesn't know are kept as they came, so `rawValue` always holds what Frigate sent.
+/// A missing value decodes as an empty string. Check ``isKnown`` before relying on it.
+public struct Severity: RawRepresentable, Sendable, Hashable, Codable, ExpressibleByStringLiteral,
+    CustomStringConvertible
+{
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(stringLiteral value: String) { rawValue = value }
+
+    public static let alert = Severity(rawValue: "alert")
+    public static let detection = Severity(rawValue: "detection")
+
+    /// The values this version knows about.
+    public static let known: Set<Severity> = [.alert, .detection]
+
+    /// True for ``alert`` and ``detection``.
+    public var isKnown: Bool { Self.known.contains(self) }
+
+    public var description: String { rawValue }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.singleValueContainer()
-        let s = c.decodeNil() ? "" : try c.decode(String.self)
-        self = Severity(rawValue: s) ?? .unknown
+        rawValue = c.decodeNil() ? "" : try c.decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
     }
 }
 
@@ -115,8 +136,8 @@ public struct EventData: Sendable, Equatable, Decodable {
     public var description: String?
     public var averageEstimatedSpeed: Double?
     public var velocityAngle: Double?
-    /// `alert` or `detection`.
-    public var maxSeverity: String?
+    /// The highest severity this event reached, the same type as ``ReviewSegment/severity``.
+    public var maxSeverity: Severity?
     /// Path points as Frigate sends them.
     public var pathData: JSONValue?
     /// Fields not listed above.
@@ -145,6 +166,7 @@ public struct EventData: Sendable, Equatable, Decodable {
         averageEstimatedSpeed = try c.optional("average_estimated_speed")
         velocityAngle = try c.optional("velocity_angle")
         maxSeverity = try c.optional("max_severity")
+        if maxSeverity?.rawValue.isEmpty == true { maxSeverity = nil }
         pathData = try c.optional("path_data")
         if pathData == .null { pathData = nil }
         extra = try c.extras(Self.known)
@@ -173,7 +195,7 @@ public struct ReviewSegment: Sendable, Equatable, Identifiable, Decodable {
         camera = try c.value("camera", or: "")
         startTime = try c.value("start_time", or: Timestamp(0))
         endTime = try c.optional("end_time")
-        severity = try c.value("severity", or: .unknown)
+        severity = try c.value("severity", or: Severity(rawValue: ""))
         thumbPath = try c.value("thumb_path", or: "")
         data = try c.value("data", or: ReviewData())
         hasBeenReviewed = try c.value("has_been_reviewed", or: false)

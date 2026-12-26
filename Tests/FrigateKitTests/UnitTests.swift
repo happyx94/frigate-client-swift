@@ -51,10 +51,47 @@ final class TimestampTests: XCTestCase {
         XCTAssertLessThan(Timestamp(1), Timestamp(2))
     }
 
-    func testSeverity() throws {
+}
+
+final class SeverityTests: XCTestCase {
+    func testDecodeAndCompare() throws {
         XCTAssertEqual(try JSONDecoder().decode(Severity.self, from: Data(#""alert""#.utf8)), .alert)
-        XCTAssertEqual(try JSONDecoder().decode(Severity.self, from: Data(#""something_new""#.utf8)), .unknown)
+        let new = try JSONDecoder().decode(Severity.self, from: Data(#""something_new""#.utf8))
+        XCTAssertEqual(new.rawValue, "something_new")
+        XCTAssertFalse(new.isKnown)
+        XCTAssertTrue(Severity.alert.isKnown)
+        XCTAssertEqual(try JSONDecoder().decode(Severity.self, from: Data("null".utf8)).rawValue, "")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(new), as: UTF8.self), #""something_new""#)
         XCTAssertEqual(Severity.detection.rawValue, "detection")
+        XCTAssertEqual(Severity(rawValue: "alert"), .alert)
+        let s: Severity = "detection"
+        switch s {
+        case .alert: XCTFail("wrong case")
+        case .detection: break
+        default: XCTFail("not matched")
+        }
+    }
+
+    func testMaxSeverityEmptyOrNull() throws {
+        for raw in [#"{"max_severity":""}"#, #"{"max_severity":null}"#, "{}"] {
+            XCTAssertNil(try JSONDecoder().decode(EventData.self, from: Data(raw.utf8)).maxSeverity, raw)
+        }
+        let d = try JSONDecoder().decode(EventData.self, from: Data(#"{"max_severity":"critical"}"#.utf8))
+        XCTAssertEqual(d.maxSeverity?.rawValue, "critical")
+    }
+
+    func testMissingReviewSeverity() throws {
+        let r = try JSONDecoder().decode(ReviewSegment.self, from: Data(#"{"id":"r1"}"#.utf8))
+        XCTAssertEqual(r.severity.rawValue, "")
+        XCTAssertFalse(r.severity.isKnown)
+    }
+
+    func testChangelogMatchesVersion() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let log = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
+        let heading = log.split(separator: "\n").first { $0.hasPrefix("## ") }
+        XCTAssertEqual(heading?.split(separator: " ").dropFirst().first.map(String.init), FrigateClient.libraryVersion)
     }
 }
 
@@ -80,7 +117,9 @@ final class QueryTests: XCTestCase {
         var q = ReviewsQuery(cameras: ["c"], severity: .alert, after: Timestamp(5), limit: 3)
         q.reviewed = false
         XCTAssertEqual(render(q.queryItems), "cameras=c&severity=alert&reviewed=0&after=5&limit=3")
-        XCTAssertEqual(render(ReviewsQuery(severity: .unknown).queryItems), "")
+        XCTAssertEqual(render(ReviewsQuery(severity: "").queryItems), "")
+        XCTAssertEqual(render(ReviewsQuery(severity: " ").queryItems), "")
+        XCTAssertEqual(render(ReviewsQuery(severity: "custom").queryItems), "severity=custom")
     }
 
     func testCreateEventBody() {
@@ -149,7 +188,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(a.data.type, "object")
         XCTAssertEqual(a.data.attributes.first?.label, "face")
         XCTAssertEqual(a.data.subLabelScore, 0.9)
-        XCTAssertEqual(a.data.maxSeverity, "alert")
+        XCTAssertEqual(a.data.maxSeverity, .alert)
         XCTAssertNotNil(a.data.extra["snapshot_area"])
         XCTAssertNotNil(a.extra["thumbnail"])
         XCTAssertFalse(a.inProgress)

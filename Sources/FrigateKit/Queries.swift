@@ -70,7 +70,8 @@ public struct ReviewsQuery: Sendable, Equatable {
     public var cameras: [String] = []
     public var labels: [String] = []
     public var zones: [String] = []
-    /// Only alerts or only detections. ``Severity/unknown`` means no filter.
+    /// Only alerts or only detections. Nil or an empty value means no filter. Any other value is sent as is, so a
+    /// typo isn't caught here.
     public var severity: Severity?
     /// Only reviewed (true) or unreviewed (false) items.
     public var reviewed: Bool?
@@ -95,7 +96,7 @@ public struct ReviewsQuery: Sendable, Equatable {
         q.list("cameras", cameras)
         q.list("labels", labels)
         q.list("zones", zones)
-        if let s = severity, s != .unknown { q.append(("severity", s.rawValue)) }
+        if let s = severity, !s.rawValue.trimmingCharacters(in: .whitespaces).isEmpty { q.append(("severity", s.rawValue)) }
         q.flag("reviewed", reviewed)
         let after = self.after ?? before.map { $0 - 86400 }
         q.add("after", after?.description)
