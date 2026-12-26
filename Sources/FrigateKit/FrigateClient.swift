@@ -91,8 +91,8 @@ public final class FrigateClient: Sendable {
         case .none, .basic: break
         }
         if let token { try Self.checkToken(token) }
-        if case .basic(let user, let password) = auth, user.contains(":") || !isHeaderSafe(user + (password ?? "")) {
-            throw FrigateError.invalidArgument("basic auth user can't contain a colon, and neither part line breaks")
+        if case .basic(let user, _) = auth, user.contains(":") {
+            throw FrigateError.invalidArgument("basic auth user can't contain a colon")
         }
         self.auth = auth
         self.cookieName = cookieName
@@ -127,19 +127,16 @@ public final class FrigateClient: Sendable {
 
     static func parseBase(_ raw: String) throws -> URL {
         let raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var c = URLComponents(string: raw) else {
-            throw FrigateError.invalidArgument("bad base URL \(raw.debugDescription)")
-        }
-        let scheme = c.scheme?.lowercased()
-        guard scheme == "http" || scheme == "https" else {
-            throw FrigateError.invalidArgument("base URL needs http or https, got \(raw.debugDescription)")
-        }
-        guard let host = c.host, !host.isEmpty else {
-            throw FrigateError.invalidArgument("base URL has no host: \(raw.debugDescription)")
-        }
+        // Errors here never repeat the URL, since it may hold a password or token.
+        guard var c = URLComponents(string: raw) else { throw FrigateError.invalidArgument("bad base URL") }
         if c.user != nil || c.password != nil {
             throw FrigateError.invalidArgument("put credentials in auth, not in the base URL")
         }
+        let scheme = c.scheme?.lowercased()
+        guard scheme == "http" || scheme == "https" else {
+            throw FrigateError.invalidArgument("base URL needs http or https")
+        }
+        guard let host = c.host, !host.isEmpty else { throw FrigateError.invalidArgument("base URL has no host") }
         var path = c.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         if !path.hasSuffix("/api") { path += "/api" }
@@ -147,23 +144,23 @@ public final class FrigateClient: Sendable {
         c.percentEncodedPath = path
         c.query = nil
         c.fragment = nil
-        guard let url = c.url else { throw FrigateError.invalidArgument("bad base URL \(raw.debugDescription)") }
+        guard let url = c.url else { throw FrigateError.invalidArgument("bad base URL") }
         return url
     }
 
     /// The full URL for an API path, such as `/events`. Use it for players and image views that load URLs
     /// themselves; they need to send auth on their own.
     ///
-    /// The path is escaped as a whole (`/` and `%` are kept), so escape IDs in it yourself.
-    public func url(_ path: String, query: [(String, String)] = []) -> URL {
+    /// The path is escaped as a whole (`/` and `%XX` escapes are kept), so escape IDs in it yourself.
+    public func url(_ path: String, query: [(String, String)] = []) throws -> URL {
         var s = baseURL.absoluteString
         if !path.hasPrefix("/") { s += "/" }
         s += Escape.encode(path, Escape.pathBytes)
         if !query.isEmpty {
             s += "?" + query.map { Escape.form($0.0) + "=" + Escape.form($0.1) }.joined(separator: "&")
         }
-        // Everything outside the URL character set is escaped above, so this can't fail.
-        return URL(string: s)!
+        guard let url = URL(string: s) else { throw FrigateError.invalidArgument("bad path \(path.debugDescription)") }
+        return url
     }
 
     // MARK: Login
@@ -174,7 +171,7 @@ public final class FrigateClient: Sendable {
     /// in by itself. Frigate rate limits this endpoint.
     @discardableResult
     public func login(user: String, password: String) async throws -> String {
-        let target = url("/login")
+        let target = try url("/login")
         var request = URLRequest(url: target)
         request.httpMethod = "POST"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -220,8 +217,11 @@ public final class FrigateClient: Sendable {
         }
         let step = state.withLock { s -> Step in
             if let t = s.inflight { return .wait(t) }
-            if s.generation != generation { return s.lastError.map(Step.fail) ?? .done }
+            // Someone else already has a newer token: retry with it.
             if let t = s.token, t != rejected { return .done }
+            // The login this call waited for failed: report that rather than logging in again right away.
+            if s.generation == generation + 1, let e = s.lastError { return .fail(e) }
+            if s.generation != generation && s.lastError == nil { return .done }
             let task = Task { [self] in
                 do {
                     try await login(user: user, password: password)
@@ -310,8 +310,9 @@ public final class FrigateClient: Sendable {
     func send(_ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil)
         async throws -> (Data, HTTPURLResponse)
     {
+        guard Self.isToken(method) else { throw FrigateError.invalidArgument("bad HTTP method \(method.debugDescription)") }
         let raw = try body.map { try JSONEncoder().encode($0) }
-        let target = url(path, query: query)
+        let target = try url(path, query: query)
         return try await withAuthRetry { token in
             try await self.session.fetch(self.makeRequest(method, target, token: token, body: raw))
         } response: { data, response in
@@ -336,6 +337,13 @@ public final class FrigateClient: Sendable {
                 continue
             }
             throw FrigateError.fromBody(status: http.statusCode, body: data.prefix(64 << 10))
+        }
+    }
+
+    static func isToken(_ s: String) -> Bool {
+        let extra = Set("!#$%&'*+-.^_`|~".utf8)
+        return !s.isEmpty && s.utf8.allSatisfy { b in
+            (48...57).contains(b) || (65...90).contains(b) || (97...122).contains(b) || extra.contains(b)
         }
     }
 

@@ -52,7 +52,7 @@ jobs:
         run: |
           if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
           for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken \
-                   testLoginOn401SharedBetweenTasks; do
+                   testLoginOn401SharedBetweenTasks testCancellation; do
             grep -qE "Test Case '.*$t.*' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
 
@@ -152,8 +152,11 @@ jobs:
       - name: Check the live server tests ran
         shell: bash
         run: |
-          for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken; do
-            grep -qE "LiveServerTests $t\]' passed" test.log || { echo "missing pass: $t"; exit 1; }
+          if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
+          for t in "LiveServerTests testDownloadToFile" "LiveServerTests testCrossOriginRedirectIsNotFollowed" \
+                   "LiveServerTests testSameOriginRedirectKeepsToken" "ClientTests testLoginOn401SharedBetweenTasks" \
+                   "ClientTests testCancellation"; do
+            grep -qE "$t\]' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
       - name: Apple platform builds
         run: |
@@ -162,6 +165,7 @@ jobs:
           echo "scheme: $scheme"
           for p in iOS tvOS watchOS visionOS; do
             echo "::group::$p"
-            xcodebuild -scheme "$scheme" -destination "generic/platform=$p" build CODE_SIGNING_ALLOWED=NO -quiet
+            xcodebuild -scheme "$scheme" -destination "generic/platform=$p" build CODE_SIGNING_ALLOWED=NO \
+              SWIFT_TREAT_WARNINGS_AS_ERRORS=YES -quiet
             echo "::endgroup::"
           done

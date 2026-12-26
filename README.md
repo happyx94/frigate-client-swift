@@ -10,7 +10,7 @@ Frigate 0.18 container.
 
 Unofficial. Not affiliated with Frigate or its authors.
 
-Same surface as [frigate-client-go](https://github.com/happyx94/frigate-client-go),
+Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-client-go),
 [frigate-client](https://github.com/happyx94/frigate-client-js) for TypeScript and
 [frigate-client-rs](https://github.com/happyx94/frigate-client-rs).
 
@@ -35,11 +35,13 @@ for e in people {
     print(e.id, e.label, e.subLabel ?? "-", e.duration ?? 0)
 }
 
-let jpg = try await frigate.eventSnapshot(people[0].id, options: SnapshotOptions(boundingBox: true, height: 480))
+if let first = people.first {
+    let jpg = try await frigate.eventSnapshot(first.id, options: SnapshotOptions(boundingBox: true, height: 480))
+}
 ```
 
-Port 5000 has no auth and is usually only open inside Docker. On the authenticated port (8971), log in with a Frigate
-user. The client logs in on the first 401 and once more when the token expires. Calls that hit a 401 at the same time
+Port 5000 has no auth and acts as an admin, so keep it off your network. On the authenticated port (8971), log in
+with a Frigate user. The client logs in on the first 401 and once more when the token expires. Calls that hit a 401 at the same time
 share one login, since Frigate rate limits `/api/login`.
 
 ```swift
@@ -55,7 +57,7 @@ Behind a reverse proxy with basic auth, use `.basic(user:password:)`. A token fr
 
 | Area | Calls |
 | --- | --- |
-| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `deleteEvent` |
+| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent` |
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingClipURL` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |

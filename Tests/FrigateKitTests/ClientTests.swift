@@ -16,6 +16,10 @@ final class ClientTests: XCTestCase {
         for bad in ["ftp://h", "h:5000", "http://", "http://u:p@h", "not a url", ""] {
             XCTAssertThrowsError(try stubClient(base: bad), bad)
         }
+        for secret in ["ftp://u:hunter22@h", "http://u:hunter22@", "gopher://h/?token=hunter22", "http:// hunter22"] {
+            XCTAssertThrowsError(try stubClient(base: secret)) { XCTAssertFalse("\($0)".contains("hunter22"), "\($0)") }
+        }
+        XCTAssertNoThrow(try FrigateClient("http://h", auth: .basic(user: "u", password: "pässword")))
         XCTAssertThrowsError(try FrigateClient("http://h", cookieName: ""))
         XCTAssertThrowsError(try FrigateClient("http://h", userAgent: "a\r\nX: y"))
         XCTAssertThrowsError(try FrigateClient("http://h", auth: .token("")))
@@ -26,9 +30,9 @@ final class ClientTests: XCTestCase {
     func testURLHelper() throws {
         let c = try stubClient()
         XCTAssertEqual(
-            c.url("/events/a b?#", query: [("x", "1 2"), ("y", "a&b")]).absoluteString,
+            try c.url("/events/a b?#", query: [("x", "1 2"), ("y", "a&b")]).absoluteString,
             "http://frigate.test:5000/api/events/a%20b%3F%23?x=1+2&y=a%26b")
-        XCTAssertEqual(c.url("version").absoluteString, "http://frigate.test:5000/api/version")
+        XCTAssertEqual(try c.url("version").absoluteString, "http://frigate.test:5000/api/version")
         XCTAssertEqual(try c.clipURL("a/b").absoluteString, "http://frigate.test:5000/api/events/a%2Fb/clip.mp4")
         XCTAssertEqual(
             try c.recordingClipURL(camera: "cam", start: Timestamp(1.5), end: Timestamp(20)).absoluteString,
@@ -36,6 +40,38 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(
             try c.snapshotURL("e", options: SnapshotOptions(crop: true, height: 100)).absoluteString,
             "http://frigate.test:5000/api/events/e/snapshot.jpg?crop=1&height=100")
+    }
+
+    func testOddPathsAndMethods() async throws {
+        StubProtocol.reset { _ in .init(200, "{}") }
+        let c = try stubClient()
+        XCTAssertEqual(try c.url("/a[0]/x%zz").absoluteString, "http://frigate.test:5000/api/a%5B0%5D/x%25zz")
+        _ = try await c.request("GET", "/x%zz")
+        XCTAssertEqual(StubProtocol.requests.last?.path, "/api/x%25zz")
+        for bad in ["GET\r\nX: y", "", "GE T"] {
+            await assertThrows(try await c.request(bad, "/version"))
+        }
+        await assertThrows(try await c.recordingClip(camera: "cam", start: Timestamp(.nan), end: Timestamp(1)))
+        XCTAssertThrowsError(try c.recordingClipURL(camera: "cam", start: Timestamp(1), end: Timestamp(.infinity)))
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+    }
+
+    func testCancellation() async throws {
+        StubProtocol.reset { _ in
+            Thread.sleep(forTimeInterval: 1)
+            return .init(200, "1")
+        }
+        let c = try stubClient()
+        let task = Task { try await c.version() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("not cancelled")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
     }
 
     func testDescriptionHidesSecrets() throws {
@@ -111,13 +147,13 @@ final class ClientTests: XCTestCase {
             }
         }
         let c = try stubClient()
-        let id = try await c.createEvent(camera: "cam_a", label: "doorbell", CreateEvent(subLabel: "ring", open: true))
+        let id = try await c.createEvent(camera: "cam_a", label: "doorbell", options: ManualEventOptions(subLabel: "ring", open: true))
         XCTAssertEqual(id, "1.5-xyz")
         try await c.endEvent(id, at: Timestamp(3.25))
         try await c.setSubLabel(id, to: "Alice", score: 0.8)
         try await c.setDescription(id, to: "hi")
-        try await c.retainEvent(id, false)
-        try await c.retainEvent(id, true)
+        try await c.unretainEvent(id)
+        try await c.retainEvent(id)
         try await c.markReviewed(["r1", "r2"])
         await assertThrows(try await c.deleteEvent(id)) { XCTAssertEqual($0, .rejected("Event is in progress")) }
         await assertThrows(try await c.markUnreviewed([]))
@@ -145,7 +181,7 @@ final class ClientTests: XCTestCase {
             XCTAssertEqual($0, .rejected("create event: no event_id in the response"))
         }
         StubProtocol.reset { _ in .init(200, "") }
-        try await c.retainEvent("x", true)
+        try await c.retainEvent("x")
     }
 
     func testReviews() async throws {

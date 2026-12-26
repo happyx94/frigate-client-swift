@@ -144,8 +144,8 @@ public enum ThumbnailFormat: String, Sendable, CaseIterable {
     case webp, jpg, png
 }
 
-/// Options for ``FrigateClient/createEvent(camera:label:_:)``.
-public struct CreateEvent: Sendable, Equatable {
+/// Options for ``FrigateClient/createEvent(camera:label:options:)``.
+public struct ManualEventOptions: Sendable, Equatable {
     public var subLabel: String?
     /// Score shown in the UI, 0 to 1.
     public var score: Double?

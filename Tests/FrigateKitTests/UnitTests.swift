@@ -24,7 +24,7 @@ final class TimestampTests: XCTestCase {
         XCTAssertEqual(try ts(#""2000-02-29T00:00:00Z""#).seconds, 951782400)
         for bad in [
             #""yesterday""#, #""2024-13-01T00:00:00Z""#, #""2024-12-19T00:24:50+0100""#, #""NaN""#, "true",
-            #""inf""#, #""2024-12-19T00:24:50.Z""#, #""2024-12-19T00:24:50Zjunk""#,
+            #""inf""#, #""2024-12-19T00:24:50.Z""#, #""2024-02-31T00:00:00Z""#, #""2023-02-29T00:00:00Z""#, #""2024-12-19T00:24:50Zjunk""#,
         ] {
             XCTAssertThrowsError(try ts(bad), bad)
         }
@@ -84,16 +84,16 @@ final class QueryTests: XCTestCase {
     }
 
     func testCreateEventBody() {
-        XCTAssertEqual(CreateEvent().body, .object(["include_recording": .bool(true)]))
+        XCTAssertEqual(ManualEventOptions().body, .object(["include_recording": .bool(true)]))
         XCTAssertEqual(
-            CreateEvent(subLabel: "ring", score: 0.5, duration: 2.1, preCapture: 3.9, skipRecording: true).body,
+            ManualEventOptions(subLabel: "ring", score: 0.5, duration: 2.1, preCapture: 3.9, skipRecording: true).body,
             .object([
                 "include_recording": .bool(false), "sub_label": .string("ring"), "score": .number(0.5),
                 "duration": .number(3), "pre_capture": .number(3),
             ]))
         XCTAssertEqual(
-            CreateEvent(duration: 9, open: true).body, .object(["include_recording": .bool(true), "duration": .null]))
-        XCTAssertEqual(CreateEvent(duration: 0, preCapture: 0.5).body, .object(["include_recording": .bool(true)]))
+            ManualEventOptions(duration: 9, open: true).body, .object(["include_recording": .bool(true), "duration": .null]))
+        XCTAssertEqual(ManualEventOptions(duration: 0, preCapture: 0.5).body, .object(["include_recording": .bool(true)]))
     }
 
     func testSnapshotOptions() {
@@ -109,6 +109,7 @@ final class QueryTests: XCTestCase {
         for bad in ["", ".", ".."] {
             XCTAssertThrowsError(try Escape.segment(bad))
         }
+        XCTAssertEqual(Escape.encode("/a[0]/b%zz/c%2F/d%", Escape.pathBytes), "/a%5B0%5D/b%25zz/c%2F/d%25")
         XCTAssertEqual(Escape.form("a b&c=d/é"), "a+b%26c%3Dd%2F%C3%A9")
     }
 }

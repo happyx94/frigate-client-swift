@@ -50,7 +50,7 @@ final class IntegrationTests: XCTestCase {
     func testManualEventLifecycle() async throws {
         let c = try FrigateClient(try env("FRIGATE_URL"))
         let id = try await c.createEvent(
-            camera: "test_cam", label: "doorbell", CreateEvent(subLabel: "ring", score: 0.9, open: true))
+            camera: "test_cam", label: "doorbell", options: ManualEventOptions(subLabel: "ring", score: 0.9, open: true))
         XCTAssertFalse(id.isEmpty)
         let ev = try await until("event", 30) { try? await c.event(id) }
         XCTAssertEqual(ev.camera, "test_cam")
@@ -62,7 +62,7 @@ final class IntegrationTests: XCTestCase {
         _ = try await until("event end", 30) { try? await c.event(id).inProgress == false ? true : nil }
         try await c.setSubLabel(id, to: "Alice", score: 0.8)
         try await c.setDescription(id, to: "integration test")
-        try await c.retainEvent(id, true)
+        try await c.retainEvent(id)
         let done = try await until("sub label and retain", 30) { () -> Event? in
             guard let e = try? await c.event(id), e.subLabel == "Alice", e.retainIndefinitely else { return nil }
             return e
@@ -83,9 +83,13 @@ final class IntegrationTests: XCTestCase {
         if let r = reviews.first {
             let again = try await c.review(r.id)
             XCTAssertEqual(again.id, r.id)
+            try await c.markReviewed([r.id])
+            _ = try await until("reviewed", 30) { try? await c.review(r.id).hasBeenReviewed == true ? true : nil }
+            try await c.markUnreviewed([r.id])
+            _ = try await until("unreviewed", 30) { try? await c.review(r.id).hasBeenReviewed == false ? true : nil }
         }
 
-        try await c.retainEvent(id, false)
+        try await c.unretainEvent(id)
         try await c.deleteEvent(id)
         _ = try await until("delete", 30) { () -> Bool? in
             do {

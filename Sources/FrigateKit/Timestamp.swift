@@ -87,7 +87,7 @@ public struct Timestamp: Sendable, Hashable, Comparable, Codable, CustomStringCo
             b[13] == UInt8(ascii: ":"), b[16] == UInt8(ascii: ":"),
             let y = num(0, 4), let mo = num(5, 7), let d = num(8, 10),
             let h = num(11, 13), let mi = num(14, 16), let sec = num(17, 19),
-            (1...12).contains(mo), (1...31).contains(d), h <= 23, mi <= 59, sec <= 60
+            (1...12).contains(mo), d >= 1, d <= daysInMonth(y, mo), h <= 23, mi <= 59, sec <= 60
         else { return nil }
         var i = 19
         var frac = 0.0
@@ -113,6 +113,14 @@ public struct Timestamp: Sendable, Hashable, Comparable, Codable, CustomStringCo
         }
         let days = daysFromCivil(y, mo, d)
         return Double(days * 86400 + h * 3600 + mi * 60 + sec - offset) + frac
+    }
+
+    static func daysInMonth(_ y: Int, _ m: Int) -> Int {
+        switch m {
+        case 2: return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
     }
 
     /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).

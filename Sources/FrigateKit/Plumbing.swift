@@ -82,6 +82,8 @@ final class TaskHandle: Sendable {
         if cancelled { task.cancel() }
     }
 
+    var isCancelled: Bool { state.withLock { $0.cancelled } }
+
     func cancel() {
         state.withLock { s -> URLSessionTask? in
             s.cancelled = true
@@ -94,12 +96,17 @@ extension URLSession {
     /// `data(for:)` built on the completion-handler API, which every Foundation has. Cancelling the Swift task
     /// cancels the request.
     func fetch(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let handle = TaskHandle()
-        return try await withTaskCancellationHandler {
+        let result = try await Self.cancellable { handle in try await self.rawFetch(request, handle) }
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func rawFetch(_ request: URLRequest, _ handle: TaskHandle) async throws -> (Data, HTTPURLResponse) {
+        try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, HTTPURLResponse), any Error>) in
                 let task = dataTask(with: request) { data, response, error in
                     if let error {
-                        c.resume(throwing: Self.mapCancel(error))
+                        c.resume(throwing: error)
                     } else if let http = response as? HTTPURLResponse {
                         c.resume(returning: (data ?? Data(), http))
                     } else {
@@ -116,12 +123,20 @@ extension URLSession {
 
     /// Downloads the body to a temporary file that the caller owns.
     func fetchFile(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
-        let handle = TaskHandle()
-        return try await withTaskCancellationHandler {
+        let result = try await Self.cancellable { handle in try await self.rawFetchFile(request, handle) }
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: result.0)
+            throw CancellationError()
+        }
+        return result
+    }
+
+    private func rawFetchFile(_ request: URLRequest, _ handle: TaskHandle) async throws -> (URL, HTTPURLResponse) {
+        try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<(URL, HTTPURLResponse), any Error>) in
                 let task = downloadTask(with: request) { location, response, error in
                     if let error {
-                        c.resume(throwing: Self.mapCancel(error))
+                        c.resume(throwing: error)
                         return
                     }
                     guard let http = response as? HTTPURLResponse, let location else {
@@ -146,23 +161,33 @@ extension URLSession {
         }
     }
 
-    private static func mapCancel(_ error: any Error) -> any Error {
-        if let u = error as? URLError, u.code == .cancelled, Task.isCancelled { return CancellationError() }
-        return error
+    /// Runs `body` and turns the `URLError.cancelled` that a cancelled task produces into `CancellationError`.
+    private static func cancellable<T>(_ body: (TaskHandle) async throws -> T) async throws -> T {
+        let handle = TaskHandle()
+        do {
+            return try await body(handle)
+        } catch let e as URLError where e.code == .cancelled && (handle.isCancelled || Task.isCancelled) {
+            throw CancellationError()
+        }
     }
 }
 
 /// Percent-encoding with the same character sets as the Go, Rust and TypeScript clients.
 enum Escape {
-    /// Escaped in a whole path: controls, space, `"#<>?\`{}\|^` and non-ASCII. `/` and `%` are kept.
-    static let pathBytes: Set<UInt8> = Set(Array(" \"#<>?`{}\\^|".utf8))
+    /// Escaped in a whole path: controls, space, `"#<>?[]\`{}\|^` and non-ASCII. `/` is kept, and so is `%` when
+    /// it starts an escape.
+    static let pathBytes: Set<UInt8> = Set(Array(" \"#<>?[]`{}\\^|".utf8))
     /// Also escaped inside one segment.
     static let segmentBytes: Set<UInt8> = pathBytes.union(Array("/%;[]".utf8))
 
     static func encode(_ s: String, _ escaped: Set<UInt8>) -> String {
         var out = ""
-        for b in s.utf8 {
-            if b < 0x20 || b >= 0x7F || escaped.contains(b) {
+        let bytes = Array(s.utf8)
+        func hex(_ i: Int) -> Bool {
+            i < bytes.count && (bytes[i] >= 48 && bytes[i] <= 57 || bytes[i] | 0x20 >= 97 && bytes[i] | 0x20 <= 102)
+        }
+        for (i, b) in bytes.enumerated() {
+            if b < 0x20 || b >= 0x7F || escaped.contains(b) || (b == UInt8(ascii: "%") && !(hex(i + 1) && hex(i + 2))) {
                 out += String(format: "%%%02X", b)
             } else {
                 out.unicodeScalars.append(Unicode.Scalar(b))

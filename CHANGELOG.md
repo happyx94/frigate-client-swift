@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0
+## 0.1.0 (2026-12-26)
 
-First release.
+First release. Until 1.0, minor versions may change the API, including adding enum cases.
 
 - `FrigateClient` with no auth, token, login (with a shared re-login on 401) or basic auth.
 - Events: list with filters, get, create and end manual events, sub label, description, retain, delete.

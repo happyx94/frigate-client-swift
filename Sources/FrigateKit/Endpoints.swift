@@ -3,6 +3,13 @@ import Foundation
 #if canImport(FoundationNetworking)
     import FoundationNetworking
 #endif
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 
 // MARK: Events
 
@@ -35,13 +42,19 @@ extension FrigateClient {
             "POST", "/events/\(Escape.segment(id))/description", body: .object(["description": .string(description)]))
     }
 
-    /// Keeps an event forever (true) or lets retention delete it again (false).
-    public func retainEvent(_ id: String, _ retain: Bool) async throws {
-        try await action(retain ? "POST" : "DELETE", "/events/\(Escape.segment(id))/retain")
+    /// Keeps an event forever (shown as a favorite in the UI).
+    public func retainEvent(_ id: String) async throws {
+        try await action("POST", "/events/\(Escape.segment(id))/retain")
+    }
+
+    /// Lets retention delete the event again.
+    public func unretainEvent(_ id: String) async throws {
+        try await action("DELETE", "/events/\(Escape.segment(id))/retain")
     }
 
     /// Creates a manual event, such as a doorbell press, and returns its ID.
-    public func createEvent(camera: String, label: String, _ options: CreateEvent = CreateEvent()) async throws
+    public func createEvent(camera: String, label: String, options: ManualEventOptions = ManualEventOptions())
+        async throws
         -> String
     {
         let path = "/events/\(try Escape.segment(camera))/\(try Escape.segment(label))/create"
@@ -128,11 +141,19 @@ extension FrigateClient {
 
     /// URL of an mp4 cut from a camera's recordings.
     public func recordingClipURL(camera: String, start: Timestamp, end: Timestamp) throws -> URL {
-        url("/\(try Escape.segment(camera))/start/\(start)/end/\(end)/clip.mp4")
+        try url("/\(try Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4")
     }
 }
 
 // MARK: Media
+
+extension FrigateClient {
+    /// A time for a URL path. NaN or infinity would make a path Frigate can't parse.
+    static func pathTime(_ t: Timestamp) throws -> String {
+        guard t.seconds.isFinite else { throw FrigateError.invalidArgument("time is not a finite number") }
+        return t.description
+    }
+}
 
 extension FrigateClient {
     /// An event's snapshot as JPEG bytes. Throws a 404 error when the event has none.
@@ -142,7 +163,7 @@ extension FrigateClient {
 
     /// URL of an event's snapshot.
     public func snapshotURL(_ id: String, options: SnapshotOptions = SnapshotOptions()) throws -> URL {
-        url("/events/\(try Escape.segment(id))/snapshot.jpg", query: options.queryItems(crop: true))
+        try url("/events/\(try Escape.segment(id))/snapshot.jpg", query: options.queryItems(crop: true))
     }
 
     /// An event's thumbnail.
@@ -158,7 +179,7 @@ extension FrigateClient {
 
     /// URL of an event's clip.
     public func clipURL(_ id: String) throws -> URL {
-        url("/events/\(try Escape.segment(id))/clip.mp4")
+        try url("/events/\(try Escape.segment(id))/clip.mp4")
     }
 
     /// A review item's clip as mp4 bytes.
@@ -168,7 +189,7 @@ extension FrigateClient {
 
     /// An mp4 cut from a camera's recordings.
     public func recordingClip(camera: String, start: Timestamp, end: Timestamp) async throws -> Data {
-        try await request("GET", "/\(Escape.segment(camera))/start/\(start)/end/\(end)/clip.mp4")
+        try await request("GET", "/\(Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4")
     }
 
     /// The camera's latest frame as JPEG bytes. `crop` doesn't apply here.
@@ -179,6 +200,7 @@ extension FrigateClient {
     /// Downloads one of this client's URLs (such as ``clipURL(_:)``) to `destination`, with the client's auth.
     /// Replaces a file already there. The URL must be on this server.
     public func download(_ source: URL, to destination: URL) async throws {
+        let source = source.standardized
         guard SameOriginRedirects.Origin(source) == SameOriginRedirects.Origin(baseURL),
             source.absoluteString.hasPrefix(baseURL.absoluteString + "/")
         else { throw FrigateError.invalidArgument("download URL is not on this server's API") }
@@ -193,13 +215,20 @@ extension FrigateClient {
             }
             return (http, body ?? Data())
         }
+        // Move next to the destination first, then rename over it, so an old file stays if anything fails.
         let fm = FileManager.default
+        let staged = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         do {
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            try fm.moveItem(at: file.0, to: destination)
+            try fm.moveItem(at: file.0, to: staged)
         } catch {
             try? fm.removeItem(at: file.0)
             throw error
+        }
+        if rename(staged.path, destination.path) != 0 {
+            let code = errno
+            try? fm.removeItem(at: staged)
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path, "errno": code])
         }
     }
 }
