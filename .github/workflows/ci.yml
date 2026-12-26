@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (Swift ${{ matrix.swift }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: swift:${{ matrix.swift }}
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.0", "6.4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          missing=""
+          for t in curl python3; do command -v $t >/dev/null || missing="$missing $t"; done
+          if [ -n "$missing" ]; then apt-get update -qq && apt-get install -y -qq $missing; fi
+      - name: Build (release, warnings as errors)
+        run: swift build -c release -Xswiftc -warnings-as-errors
+      - name: Start test server
+        run: |
+          nohup python3 scripts/test_server.py 8091 8092 > test-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8092/api/hits > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          cat test-server.log; exit 1
+      - name: Test
+        shell: bash
+        env:
+          TEST_SERVER: http://127.0.0.1:8091
+          TEST_SERVER_REQUIRED: "1"
+        run: swift test --skip IntegrationTests 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Check nothing was skipped
+        shell: bash
+        run: |
+          if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
+          for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken \
+                   testLoginOn401SharedBetweenTasks; do
+            grep -qE "Test Case '.*$t.*' passed" test.log || { echo "missing pass: $t"; exit 1; }
+          done
+
+  frigate:
+    name: Real Frigate (0.18.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FRIGATE_IMAGE: ghcr.io/blakeblackshear/frigate:0.18.4
+      FRIGATE_USER: citest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Certificate for the auth port
+        run: |
+          # A throwaway CA and a cert for 127.0.0.1, so the tests check TLS for real.
+          mkdir -p /tmp/frigate/tls /tmp/frigate/ca
+          cd /tmp/frigate
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=frigate-client-swift CI CA" \
+            -keyout ca/ca.key -out ca/ca.pem 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout tls/privkey.pem -out leaf.csr 2>/dev/null
+          printf "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n" > leaf.ext
+          openssl x509 -req -in leaf.csr -CA ca/ca.pem -CAkey ca/ca.key -CAcreateserial -days 2 \
+            -extfile leaf.ext -out tls/fullchain.pem 2>/dev/null
+          chmod 644 tls/privkey.pem
+      - name: Start Frigate
+        run: |
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          echo "FRIGATE_PASSWORD=$pw" >> "$GITHUB_ENV"
+          mkdir -p /tmp/frigate/config /tmp/frigate/media
+          cp integration/config.yml /tmp/frigate/config/config.yml
+          docker run -d --name frigate --shm-size=256m \
+            -p 5000:5000 -p 8971:8971 \
+            -v /tmp/frigate/config:/config -v /tmp/frigate/media:/media/frigate \
+            -v /tmp/frigate/tls:/etc/letsencrypt/live/frigate:ro \
+            "$FRIGATE_IMAGE"
+          ready=
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5000/api/version; then echo; ready=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ready" ]; then docker logs frigate 2>&1 | grep -iv password | tail -100; exit 1; fi
+          curl -fsS -o /dev/null -X POST -H 'content-type: application/json' \
+            -d "{\"username\":\"$FRIGATE_USER\",\"password\":\"$pw\",\"role\":\"viewer\"}" \
+            http://127.0.0.1:5000/api/users
+          for i in $(seq 1 30); do
+            curl -fsS --cacert /tmp/frigate/ca/ca.pem -o /dev/null -w "%{http_code}\n" https://127.0.0.1:8971/api/version \
+              | grep -q 401 && exit 0
+            sleep 2
+          done
+          echo "auth port not serving the CI certificate"; exit 1
+      - name: Integration tests
+        run: |
+          docker run --rm --network host -v "$PWD:/src" -v /tmp/frigate/ca:/ca:ro -w /src \
+            -e FRIGATE_URL=http://127.0.0.1:5000 -e FRIGATE_AUTH_URL=https://127.0.0.1:8971 \
+            -e FRIGATE_USER -e FRIGATE_PASSWORD -e FRIGATE_REQUIRED=1 \
+            swift:6.0 bash -c '
+              cp /ca/ca.pem /usr/local/share/ca-certificates/frigate-ci.crt && update-ca-certificates > /dev/null
+              swift test --filter IntegrationTests 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0'
+      - name: Check every integration test passed
+        run: |
+          if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
+          for t in testSystemEndpoints testManualEventLifecycle testRecordings testAuthPort; do
+            grep -q "IntegrationTests.$t' passed" test.log || { echo "missing pass: $t"; exit 1; }
+          done
+      - name: Frigate logs
+        if: failure()
+        run: |
+          docker logs frigate 2>&1 | grep -iv 'password\|"GET /api\|"POST /api\|"PUT /api\|"DELETE /api\|peewee' | tail -100
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (warnings as errors)
+        run: swift build -Xswiftc -warnings-as-errors
+      - name: Start test server
+        run: |
+          nohup python3 scripts/test_server.py 8091 8092 > test-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8092/api/hits > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          cat test-server.log; exit 1
+      - name: Test
+        shell: bash
+        env:
+          TEST_SERVER: http://127.0.0.1:8091
+          TEST_SERVER_REQUIRED: "1"
+        run: swift test --skip IntegrationTests 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Check the live server tests ran
+        shell: bash
+        run: |
+          for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken; do
+            grep -qE "LiveServerTests $t\]' passed" test.log || { echo "missing pass: $t"; exit 1; }
+          done
+      - name: Apple platform builds
+        run: |
+          # SwiftPM names the scheme; take it from the list rather than guessing.
+          scheme=$(xcodebuild -list -json | python3 -c 'import json,sys; d=json.load(sys.stdin); w=d.get("workspace") or d.get("project"); print(w["schemes"][0])')
+          echo "scheme: $scheme"
+          for p in iOS tvOS watchOS visionOS; do
+            echo "::group::$p"
+            xcodebuild -scheme "$scheme" -destination "generic/platform=$p" build CODE_SIGNING_ALLOWED=NO -quiet
+            echo "::endgroup::"
+          done

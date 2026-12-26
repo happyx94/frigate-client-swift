@@ -1,0 +1,87 @@
+# frigate-client-swift
+
+[![CI](https://github.com/happyx94/frigate-client-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/frigate-client-swift/actions/workflows/ci.yml)
+[![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fhappyx94%2Ffrigate-client-swift%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/happyx94/frigate-client-swift)
+[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fhappyx94%2Ffrigate-client-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/happyx94/frigate-client-swift)
+
+Swift client for the [Frigate](https://frigate.video) NVR HTTP API: events, review items, recordings, snapshots and
+stats. No dependencies, Swift 6 language mode, works on Apple platforms and Linux. CI runs the tests against a real
+Frigate 0.18 container.
+
+Unofficial. Not affiliated with Frigate or its authors.
+
+Same surface as [frigate-client-go](https://github.com/happyx94/frigate-client-go),
+[frigate-client](https://github.com/happyx94/frigate-client-js) for TypeScript and
+[frigate-client-rs](https://github.com/happyx94/frigate-client-rs).
+
+## Install
+
+```swift
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.1.0"),
+```
+
+and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
+watchOS 9, visionOS 1 or Linux with Swift 6.0 or newer.
+
+## Use
+
+```swift
+import FrigateKit
+
+let frigate = try FrigateClient("http://frigate.local:5000")
+
+let people = try await frigate.events(EventsQuery(cameras: ["front_door"], labels: ["person"], limit: 20))
+for e in people {
+    print(e.id, e.label, e.subLabel ?? "-", e.duration ?? 0)
+}
+
+let jpg = try await frigate.eventSnapshot(people[0].id, options: SnapshotOptions(boundingBox: true, height: 480))
+```
+
+Port 5000 has no auth and is usually only open inside Docker. On the authenticated port (8971), log in with a Frigate
+user. The client logs in on the first 401 and once more when the token expires. Calls that hit a 401 at the same time
+share one login, since Frigate rate limits `/api/login`.
+
+```swift
+let frigate = try FrigateClient("https://nvr.example.com:8971", auth: .login(user: "viewer", password: password))
+let stats = try await frigate.stats()
+let saved = frigate.token  // pass it back as .login(user:password:token:) next time to skip a login
+```
+
+Behind a reverse proxy with basic auth, use `.basic(user:password:)`. A token from somewhere else goes in
+`.token(_:)`.
+
+## What's covered
+
+| Area | Calls |
+| --- | --- |
+| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `deleteEvent` |
+| Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
+| Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingClipURL` |
+| Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
+| System | `version`, `stats`, `config`, `cameraNames` |
+| Anything else | `request`, `getJSON`, `url` |
+
+Fields this version doesn't model are kept in each type's `extra` dictionary, so a newer Frigate doesn't break
+decoding. Times are `Timestamp` values (Unix seconds, the way Frigate sends them) and convert to `Date`.
+
+Clips can be large. `download(_:to:)` streams one to a file with the client's auth:
+
+```swift
+try await frigate.download(try frigate.clipURL(eventID), to: URL(fileURLWithPath: "clip.mp4"))
+```
+
+## Errors
+
+Non-2xx answers throw `FrigateError.api(status:message:body:)` with Frigate's message when it sent one, so
+`error.isNotFound` and `error.isUnauthorized` cover the common checks. `{"success": false}` on a 2xx throws
+`.rejected`. Network failures come through as `URLError`.
+
+## Redirects
+
+The client follows redirects only to the same scheme, host and port, so a token or password never goes to another
+host. If you pass your own `URLSession`, give it a `SameOriginRedirects` delegate to keep that.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

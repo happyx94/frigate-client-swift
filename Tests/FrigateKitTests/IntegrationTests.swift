@@ -1,0 +1,156 @@
+import Foundation
+import XCTest
+
+@testable import FrigateKit
+
+/// Runs against a real Frigate. CI starts one in Docker with integration/config.yml.
+/// FRIGATE_URL is the unauthenticated port (5000), FRIGATE_AUTH_URL the authenticated one (8971).
+/// Without FRIGATE_URL these tests skip, and fail instead when FRIGATE_REQUIRED is set.
+final class IntegrationTests: XCTestCase {
+    func env(_ name: String) throws -> String {
+        guard let v = ProcessInfo.processInfo.environment[name], !v.isEmpty else {
+            if ProcessInfo.processInfo.environment["FRIGATE_REQUIRED"] != nil {
+                XCTFail("\(name) not set but FRIGATE_REQUIRED is")
+            }
+            throw XCTSkip("\(name) not set")
+        }
+        return v
+    }
+
+    func until<T>(_ what: String, _ seconds: TimeInterval, _ body: () async -> T?) async throws -> T {
+        let end = Date().addingTimeInterval(seconds)
+        while true {
+            if let v = await body() { return v }
+            guard Date() < end else { throw FrigateError.invalidArgument("timed out waiting for \(what)") }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    func testSystemEndpoints() async throws {
+        let c = try FrigateClient(try env("FRIGATE_URL"))
+        let v = try await c.version()
+        XCTAssertTrue(v.first?.isNumber == true, v)
+        let names = try await c.cameraNames()
+        XCTAssertEqual(names, ["test_cam"])
+        let cfg = try await c.config()
+        XCTAssertNotNil(cfg["cameras"]?["test_cam"]?.objectValue)
+        let stats = try await until("camera stats", 60) { () -> Stats? in
+            guard let s = try? await c.stats(), s.cameras["test_cam"] != nil else { return nil }
+            return s
+        }
+        XCTAssertGreaterThanOrEqual(stats.service.uptime, 0)
+        XCTAssertFalse(stats.service.version.isEmpty)
+        let jpg = try await until("latest frame", 60) {
+            try? await c.latestFrame(camera: "test_cam", options: SnapshotOptions(height: 180))
+        }
+        XCTAssertEqual(jpg.prefix(2), Data([0xff, 0xd8]))
+        print("passed: system endpoints, Frigate \(v)")
+    }
+
+    func testManualEventLifecycle() async throws {
+        let c = try FrigateClient(try env("FRIGATE_URL"))
+        let id = try await c.createEvent(
+            camera: "test_cam", label: "doorbell", CreateEvent(subLabel: "ring", score: 0.9, open: true))
+        XCTAssertFalse(id.isEmpty)
+        let ev = try await until("event", 30) { try? await c.event(id) }
+        XCTAssertEqual(ev.camera, "test_cam")
+        XCTAssertEqual(ev.label, "doorbell")
+        XCTAssertGreaterThan(ev.startTime.seconds, 1.6e9)
+        XCTAssertTrue(ev.inProgress)
+
+        try await c.endEvent(id)
+        _ = try await until("event end", 30) { try? await c.event(id).inProgress == false ? true : nil }
+        try await c.setSubLabel(id, to: "Alice", score: 0.8)
+        try await c.setDescription(id, to: "integration test")
+        try await c.retainEvent(id, true)
+        let done = try await until("sub label and retain", 30) { () -> Event? in
+            guard let e = try? await c.event(id), e.subLabel == "Alice", e.retainIndefinitely else { return nil }
+            return e
+        }
+        XCTAssertEqual(done.data.description, "integration test")
+        XCTAssertNotNil(done.duration)
+
+        let list = try await c.events(EventsQuery(cameras: ["test_cam"], labels: ["doorbell"], limit: 10))
+        XCTAssertTrue(list.contains { $0.id == id })
+        var favs = EventsQuery(after: done.startTime - 60)
+        favs.favorites = true
+        let after = try await c.events(favs)
+        XCTAssertTrue(after.contains { $0.id == id })
+
+        // Review items come from the review maintainer; decode whatever is there.
+        let reviews = try await c.reviews(ReviewsQuery(cameras: ["test_cam"], after: done.startTime - 60))
+        for r in reviews { XCTAssertEqual(r.camera, "test_cam") }
+        if let r = reviews.first {
+            let again = try await c.review(r.id)
+            XCTAssertEqual(again.id, r.id)
+        }
+
+        try await c.retainEvent(id, false)
+        try await c.deleteEvent(id)
+        _ = try await until("delete", 30) { () -> Bool? in
+            do {
+                _ = try await c.event(id)
+                return nil
+            } catch let e as FrigateError where e.isNotFound {
+                return true
+            } catch {
+                return nil
+            }
+        }
+        print("passed: manual event lifecycle, \(reviews.count) review items")
+    }
+
+    func testRecordings() async throws {
+        let c = try FrigateClient(try env("FRIGATE_URL"))
+        let recs = try await until("recordings", 120) { () -> [Recording]? in
+            guard let r = try? await c.recordings(camera: "test_cam"), !r.isEmpty else { return nil }
+            return r
+        }
+        XCTAssertGreaterThan(recs[0].endTime, recs[0].startTime)
+        XCTAssertGreaterThan(recs[0].duration, 0)
+
+        let days = try await c.recordingsSummary(camera: "test_cam")
+        XCTAssertFalse(days.isEmpty)
+        XCTAssertFalse(days[0].hours.isEmpty)
+        XCTAssertEqual(days[0].day.count, 10)
+        let all = try await c.recordingDays(cameras: ["test_cam"], timeZone: "utc")
+        XCTAssertTrue(all.contains(days[0].day))
+
+        let clip = try await c.recordingClip(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime)
+        XCTAssertGreaterThan(clip.count, 1000)
+
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("fc-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: dest) }
+        try await c.download(
+            try c.recordingClipURL(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime), to: dest)
+        let size = try FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int ?? 0
+        XCTAssertGreaterThan(size, 1000)
+        print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes")
+    }
+
+    func testAuthPort() async throws {
+        let url = try env("FRIGATE_AUTH_URL")
+        let user = try env("FRIGATE_USER")
+        let password = try env("FRIGATE_PASSWORD")
+
+        let anon = try FrigateClient(url)
+        await assertThrows(try await anon.stats()) { XCTAssertTrue($0.isUnauthorized, "\($0)") }
+
+        let c = try FrigateClient(url, auth: .login(user: user, password: password))
+        async let names = c.cameraNames()
+        async let version = c.version()
+        let (n, v) = try await (names, version)
+        XCTAssertEqual(n, ["test_cam"])
+        XCTAssertFalse(v.isEmpty)
+        let token = try XCTUnwrap(c.token)
+
+        let again = try FrigateClient(url, auth: .token(token))
+        let names2 = try await again.cameraNames()
+        XCTAssertEqual(names2, ["test_cam"])
+
+        await assertThrows(try await anon.login(user: user, password: "wrong-password-123")) {
+            XCTAssertTrue($0.isUnauthorized, "\($0)")
+        }
+        print("passed: auth port")
+    }
+}

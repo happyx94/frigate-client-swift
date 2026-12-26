@@ -1,0 +1,232 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
+// MARK: Events
+
+extension FrigateClient {
+    /// `GET /api/events`: tracked objects, newest first unless `sort` says otherwise.
+    public func events(_ query: EventsQuery = EventsQuery()) async throws -> [Event] {
+        try await getJSON("/events", query: query.queryItems, as: [Event]?.self) ?? []
+    }
+
+    /// One event. Throws a 404 error (``FrigateError/isNotFound``) for an unknown ID.
+    public func event(_ id: String) async throws -> Event {
+        try await getJSON("/events/\(Escape.segment(id))")
+    }
+
+    /// Deletes an event with its snapshot and clip.
+    public func deleteEvent(_ id: String) async throws {
+        try await action("DELETE", "/events/\(Escape.segment(id))")
+    }
+
+    /// Sets the sub label (a name such as a person or a plate owner). An empty name clears it.
+    public func setSubLabel(_ id: String, to subLabel: String, score: Double? = nil) async throws {
+        var body: [String: JSONValue] = ["subLabel": .string(subLabel)]
+        if let score { body["subLabelScore"] = .number(score) }
+        try await action("POST", "/events/\(Escape.segment(id))/sub_label", body: .object(body))
+    }
+
+    /// Sets the event's description, the field generative AI fills in.
+    public func setDescription(_ id: String, to description: String) async throws {
+        try await action(
+            "POST", "/events/\(Escape.segment(id))/description", body: .object(["description": .string(description)]))
+    }
+
+    /// Keeps an event forever (true) or lets retention delete it again (false).
+    public func retainEvent(_ id: String, _ retain: Bool) async throws {
+        try await action(retain ? "POST" : "DELETE", "/events/\(Escape.segment(id))/retain")
+    }
+
+    /// Creates a manual event, such as a doorbell press, and returns its ID.
+    public func createEvent(camera: String, label: String, _ options: CreateEvent = CreateEvent()) async throws
+        -> String
+    {
+        let path = "/events/\(try Escape.segment(camera))/\(try Escape.segment(label))/create"
+        let reply = try await action("POST", path, body: options.body)
+        guard let id = reply["event_id"]?.stringValue, !id.isEmpty else {
+            throw FrigateError.rejected("create event: no event_id in the response")
+        }
+        return id
+    }
+
+    /// Ends a manual event, now or at `time`.
+    public func endEvent(_ id: String, at time: Timestamp? = nil) async throws {
+        let end: JSONValue = time.map { .number($0.seconds) } ?? .null
+        try await action("PUT", "/events/\(Escape.segment(id))/end", body: .object(["end_time": end]))
+    }
+}
+
+// MARK: Review
+
+extension FrigateClient {
+    /// `GET /api/review`: alerts and detections on the review timeline.
+    public func reviews(_ query: ReviewsQuery = ReviewsQuery()) async throws -> [ReviewSegment] {
+        try await getJSON("/review", query: query.queryItems, as: [ReviewSegment]?.self) ?? []
+    }
+
+    /// One review item.
+    public func review(_ id: String) async throws -> ReviewSegment {
+        try await getJSON("/review/\(Escape.segment(id))")
+    }
+
+    /// The review item that contains an event.
+    public func review(forEvent eventID: String) async throws -> ReviewSegment {
+        try await getJSON("/review/event/\(Escape.segment(eventID))")
+    }
+
+    /// Marks review items as reviewed for the current user.
+    public func markReviewed(_ ids: [String]) async throws {
+        try await setReviewed(ids, true)
+    }
+
+    /// Marks review items as not reviewed.
+    public func markUnreviewed(_ ids: [String]) async throws {
+        try await setReviewed(ids, false)
+    }
+
+    private func setReviewed(_ ids: [String], _ reviewed: Bool) async throws {
+        if ids.isEmpty || ids.contains(where: \.isEmpty) {
+            throw FrigateError.invalidArgument("no review IDs given, or an empty one")
+        }
+        let body: JSONValue = .object(["ids": .array(ids.map(JSONValue.string)), "reviewed": .bool(reviewed)])
+        try await action("POST", "/reviews/viewed", body: body)
+    }
+}
+
+// MARK: Recordings
+
+extension FrigateClient {
+    /// Recorded segments for a camera. `before` defaults to now and `after` to an hour before `before`.
+    public func recordings(camera: String, after: Timestamp? = nil, before: Timestamp? = nil) async throws
+        -> [Recording]
+    {
+        let before = before ?? .now
+        let after = after ?? before - 3600
+        return try await getJSON(
+            "/\(Escape.segment(camera))/recordings",
+            query: [("after", after.description), ("before", before.description)], as: [Recording]?.self) ?? []
+    }
+
+    /// Recordings per day and hour for a camera. `timeZone` is an IANA name such as `America/Chicago`; default UTC.
+    public func recordingsSummary(camera: String, timeZone: String? = nil) async throws -> [RecordingDay] {
+        try await getJSON(
+            "/\(Escape.segment(camera))/recordings/summary", query: [("timezone", timeZone ?? "utc")],
+            as: [RecordingDay]?.self) ?? []
+    }
+
+    /// Days (`YYYY-MM-DD`) that have recordings on any of `cameras`, sorted. Empty means all cameras.
+    public func recordingDays(cameras: [String] = [], timeZone: String? = nil) async throws -> [String] {
+        let cams = cameras.isEmpty ? "all" : cameras.joined(separator: ",")
+        let days = try await getJSON(
+            "/recordings/summary", query: [("cameras", cams), ("timezone", timeZone ?? "utc")],
+            as: [String: Bool]?.self)
+        return (days ?? [:]).filter(\.value).keys.sorted()
+    }
+
+    /// URL of an mp4 cut from a camera's recordings.
+    public func recordingClipURL(camera: String, start: Timestamp, end: Timestamp) throws -> URL {
+        url("/\(try Escape.segment(camera))/start/\(start)/end/\(end)/clip.mp4")
+    }
+}
+
+// MARK: Media
+
+extension FrigateClient {
+    /// An event's snapshot as JPEG bytes. Throws a 404 error when the event has none.
+    public func eventSnapshot(_ id: String, options: SnapshotOptions = SnapshotOptions()) async throws -> Data {
+        try await request("GET", "/events/\(Escape.segment(id))/snapshot.jpg", query: options.queryItems(crop: true))
+    }
+
+    /// URL of an event's snapshot.
+    public func snapshotURL(_ id: String, options: SnapshotOptions = SnapshotOptions()) throws -> URL {
+        url("/events/\(try Escape.segment(id))/snapshot.jpg", query: options.queryItems(crop: true))
+    }
+
+    /// An event's thumbnail.
+    public func eventThumbnail(_ id: String, format: ThumbnailFormat = .webp) async throws -> Data {
+        try await request("GET", "/events/\(Escape.segment(id))/thumbnail.\(format.rawValue)")
+    }
+
+    /// An event's clip as mp4 bytes. For long clips, ``download(_:to:)`` with ``clipURL(_:)`` writes to a file
+    /// instead.
+    public func eventClip(_ id: String) async throws -> Data {
+        try await request("GET", "/events/\(Escape.segment(id))/clip.mp4")
+    }
+
+    /// URL of an event's clip.
+    public func clipURL(_ id: String) throws -> URL {
+        url("/events/\(try Escape.segment(id))/clip.mp4")
+    }
+
+    /// A review item's clip as mp4 bytes.
+    public func reviewClip(_ id: String) async throws -> Data {
+        try await request("GET", "/review/\(Escape.segment(id))/clip.mp4")
+    }
+
+    /// An mp4 cut from a camera's recordings.
+    public func recordingClip(camera: String, start: Timestamp, end: Timestamp) async throws -> Data {
+        try await request("GET", "/\(Escape.segment(camera))/start/\(start)/end/\(end)/clip.mp4")
+    }
+
+    /// The camera's latest frame as JPEG bytes. `crop` doesn't apply here.
+    public func latestFrame(camera: String, options: SnapshotOptions = SnapshotOptions()) async throws -> Data {
+        try await request("GET", "/\(Escape.segment(camera))/latest.jpg", query: options.queryItems(crop: false))
+    }
+
+    /// Downloads one of this client's URLs (such as ``clipURL(_:)``) to `destination`, with the client's auth.
+    /// Replaces a file already there. The URL must be on this server.
+    public func download(_ source: URL, to destination: URL) async throws {
+        guard SameOriginRedirects.Origin(source) == SameOriginRedirects.Origin(baseURL),
+            source.absoluteString.hasPrefix(baseURL.absoluteString + "/")
+        else { throw FrigateError.invalidArgument("download URL is not on this server's API") }
+        let file = try await withAuthRetry { token in
+            try await self.session.fetchFile(self.makeRequest("GET", source, token: token, body: nil))
+        } response: { file, http in
+            guard !(200..<300).contains(http.statusCode) else { return (http, Data()) }
+            defer { try? FileManager.default.removeItem(at: file) }
+            let body = (try? FileHandle(forReadingFrom: file)).map { h in
+                defer { try? h.close() }
+                return h.readData(ofLength: 64 << 10)
+            }
+            return (http, body ?? Data())
+        }
+        let fm = FileManager.default
+        do {
+            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            try fm.moveItem(at: file.0, to: destination)
+        } catch {
+            try? fm.removeItem(at: file.0)
+            throw error
+        }
+    }
+}
+
+// MARK: System
+
+extension FrigateClient {
+    /// Frigate's version, such as `0.16.1-e664cb2`.
+    public func version() async throws -> String {
+        let body = try await request("GET", "/version")
+        let s = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Some versions answer with a JSON string.
+        return (try? JSONDecoder().decode(String.self, from: Data(s.utf8))) ?? s
+    }
+
+    /// `/api/stats`.
+    public func stats() async throws -> Stats {
+        try await getJSON("/stats")
+    }
+
+    /// The running config as raw JSON. Use ``JSONValue/decode(_:)`` for the parts you need.
+    public func config() async throws -> JSONValue {
+        try await getJSON("/config")
+    }
+
+    /// Camera names from the config, sorted.
+    public func cameraNames() async throws -> [String] {
+        try await config()["cameras"]?.objectValue?.keys.sorted() ?? []
+    }
+}
