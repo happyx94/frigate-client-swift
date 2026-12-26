@@ -83,10 +83,15 @@ final class IntegrationTests: XCTestCase {
         if let r = reviews.first {
             let again = try await c.review(r.id)
             XCTAssertEqual(again.id, r.id)
+            // has_been_reviewed is per user and only filled in on the list endpoint.
+            let window = ReviewsQuery(cameras: ["test_cam"], after: done.startTime - 60)
+            func reviewed() async -> Bool? {
+                try? await c.reviews(window).first { $0.id == r.id }?.hasBeenReviewed
+            }
             try await c.markReviewed([r.id])
-            _ = try await until("reviewed", 30) { try? await c.review(r.id).hasBeenReviewed == true ? true : nil }
+            _ = try await until("reviewed", 30) { await reviewed() == true ? true : nil }
             try await c.markUnreviewed([r.id])
-            _ = try await until("unreviewed", 30) { try? await c.review(r.id).hasBeenReviewed == false ? true : nil }
+            _ = try await until("unreviewed", 30) { await reviewed() == false ? true : nil }
         }
 
         try await c.unretainEvent(id)
