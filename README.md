@@ -22,7 +22,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
 watchOS 9, visionOS 1 or Linux with Swift 6.0 or newer, or Android with the Swift SDK for Android
-(CI runs the tests on an Android emulator with Swift 6.4). On Android, set `TMPDIR` to your app's cache directory
+(CI runs the tests on an Android emulator with Swift 6.4 for each release). On Android, set `TMPDIR` to your app's cache directory
 before calling `download(_:to:)`, since Foundation's default temporary directory isn't writable by apps.
 
 ## Use
