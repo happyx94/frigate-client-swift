@@ -8,7 +8,7 @@ import XCTest
 @testable import FrigateKit
 
 /// In-process fake server. Tests set a handler; every request is recorded.
-final class StubProtocol: URLProtocol, @unchecked Sendable {
+final class StubProtocol: URLProtocol {
     struct Recorded: Sendable {
         var method: String
         var url: URL
@@ -120,3 +120,8 @@ let ok = StubProtocol.Reply(200, #"{"success":true,"message":"ok"}"#)
 func stubClient(_ auth: FrigateClient.Auth = .none, base: String = "http://frigate.test:5000") throws -> FrigateClient {
     try FrigateClient(base, auth: auth, session: StubProtocol.session())
 }
+
+// URLProtocol is marked not Sendable on Android, so claiming it there only earns a warning.
+#if !os(Android)
+    extension StubProtocol: @unchecked Sendable {}
+#endif
