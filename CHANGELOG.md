@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- DocC catalog with a getting started article and grouped API pages, for the hosted docs on Swift Package Index.
+
 ## 0.2.0 (2026-12-26)
 
 Breaking:

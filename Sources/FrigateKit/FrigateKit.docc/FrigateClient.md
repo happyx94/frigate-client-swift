@@ -1,0 +1,67 @@
+# ``FrigateKit/FrigateClient``
+
+## Topics
+
+### Creating a client
+
+- ``init(_:auth:session:timeout:cookieName:userAgent:)``
+- ``Auth``
+- ``baseURL``
+- ``token``
+- ``login(user:password:)``
+- ``defaultCookieName``
+- ``defaultUserAgent``
+- ``libraryVersion``
+
+### Events
+
+- ``events(_:)``
+- ``event(_:)``
+- ``createEvent(camera:label:options:)``
+- ``endEvent(_:at:)``
+- ``setSubLabel(_:to:score:)``
+- ``setDescription(_:to:)``
+- ``retainEvent(_:)``
+- ``unretainEvent(_:)``
+- ``deleteEvent(_:)``
+
+### Review
+
+- ``reviews(_:)``
+- ``review(_:)``
+- ``review(forEvent:)``
+- ``markReviewed(_:)``
+- ``markUnreviewed(_:)``
+
+### Recordings
+
+- ``recordings(camera:after:before:)``
+- ``recordingsSummary(camera:timeZone:)``
+- ``recordingDays(cameras:timeZone:)``
+- ``recordingClipURL(camera:start:end:)``
+
+### Media
+
+- ``eventSnapshot(_:options:)``
+- ``snapshotURL(_:options:)``
+- ``eventThumbnail(_:format:)``
+- ``eventClip(_:)``
+- ``clipURL(_:)``
+- ``reviewClip(_:)``
+- ``recordingClip(camera:start:end:)``
+- ``latestFrame(camera:options:)``
+- ``download(_:to:)``
+
+### System
+
+- ``version()``
+- ``stats()``
+- ``config()``
+- ``cameraNames()``
+
+### Other endpoints
+
+- ``request(_:_:query:json:)``
+- ``requestWithResponse(_:_:query:json:)``
+- ``getJSON(_:query:as:)``
+- ``url(_:query:)``

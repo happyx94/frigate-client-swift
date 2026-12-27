@@ -1,0 +1,67 @@
+# ``FrigateKit``
+
+A Swift client for the Frigate NVR HTTP API.
+
+## Overview
+
+FrigateKit wraps the parts of the [Frigate](https://frigate.video) API that apps use most: events, review items,
+recordings, snapshots, clips and stats. It has no dependencies, builds in Swift 6 language mode and runs on Apple
+platforms and Linux.
+
+```swift
+import FrigateKit
+
+let frigate = try FrigateClient("http://frigate.local:5000")
+let people = try await frigate.events(EventsQuery(cameras: ["front_door"], labels: ["person"], limit: 20))
+```
+
+Unofficial. Not affiliated with Frigate or its authors.
+
+## Topics
+
+### Essentials
+
+- <doc:GettingStarted>
+- ``FrigateClient``
+- ``FrigateClient/Auth``
+
+### Events
+
+- ``Event``
+- ``EventData``
+- ``EventsQuery``
+- ``ManualEventOptions``
+- ``Attribute``
+
+### Review
+
+- ``ReviewSegment``
+- ``ReviewData``
+- ``ReviewsQuery``
+- ``Severity``
+
+### Recordings
+
+- ``Recording``
+- ``RecordingDay``
+- ``RecordingHour``
+
+### Media
+
+- ``SnapshotOptions``
+- ``ThumbnailFormat``
+
+### System
+
+- ``Stats``
+- ``CameraStats``
+- ``DetectorStats``
+- ``ServiceStats``
+- ``StorageStats``
+
+### Values and errors
+
+- ``Timestamp``
+- ``JSONValue``
+- ``FrigateError``
+- ``SameOriginRedirects``
