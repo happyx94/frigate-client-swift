@@ -27,6 +27,53 @@ final class ClientTests: XCTestCase {
         XCTAssertThrowsError(try FrigateClient("http://h", auth: .basic(user: "a:b", password: nil)))
     }
 
+    func testMaxResponseSizeStub() async throws {
+        XCTAssertEqual(FrigateClient.defaultMaxResponseSize, 64 << 20)
+        XCTAssertEqual(try FrigateClient("http://h").maxResponseSize, 64 << 20)
+        XCTAssertNil(try FrigateClient("http://h", maxResponseSize: nil).maxResponseSize)
+        for bad in [0, -1] {
+            XCTAssertThrowsError(try FrigateClient("http://h", maxResponseSize: bad)) {
+                XCTAssertEqual($0 as? FrigateError, .invalidArgument("maxResponseSize must be positive, or nil for no cap"))
+            }
+        }
+        XCTAssertEqual(
+            ResponseTooLarge(context: "GET /config", limit: 10).description,
+            "frigate: GET /config: response is larger than 10 bytes")
+
+        // A session without SameOriginRedirects: read whole, then checked.
+        StubProtocol.reset { _ in StubProtocol.Reply(200, String(repeating: "x", count: 200)) }
+        let plain = try FrigateClient("http://frigate.test", session: StubProtocol.session(), maxResponseSize: 100)
+        do {
+            _ = try await plain.latestFrame(camera: "cam")
+            XCTFail("no error")
+        } catch let e as ResponseTooLarge {
+            XCTAssertEqual(e, ResponseTooLarge(context: "GET /cam/latest.jpg", limit: 100))
+        }
+        let clip = try await plain.eventClip("1.0-x")
+        XCTAssertEqual(clip.count, 200)
+
+        // With SameOriginRedirects: Content-Length over the cap, and a body over it without one.
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        let delegated = URLSession(configuration: config, delegate: SameOriginRedirects(), delegateQueue: nil)
+        defer { delegated.finishTasksAndInvalidate() }
+        let c = try FrigateClient("http://frigate.test", session: delegated, maxResponseSize: 100)
+        for headers in [["Content-Length": "200"], [:]] {
+            StubProtocol.reset { _ in StubProtocol.Reply(200, String(repeating: "y", count: 200), headers: headers) }
+            do {
+                _ = try await c.getJSON("/config", as: JSONValue.self)
+                XCTFail("no error with \(headers)")
+            } catch let e as ResponseTooLarge {
+                XCTAssertEqual(e.context, "GET /config")
+            }
+        }
+        StubProtocol.reset { _ in StubProtocol.Reply(200, #"{"a":1}"#) }
+        let ok = try await c.getJSON("/config", as: JSONValue.self)
+        XCTAssertEqual(ok["a"], .number(1))
+        StubProtocol.reset { _ in StubProtocol.Reply(404, #"{"detail":"Not Found"}"#) }
+        await assertThrows(try await c.event("nope")) { XCTAssertTrue($0.isNotFound) }
+    }
+
     func testURLHelper() throws {
         let c = try stubClient()
         XCTAssertEqual(

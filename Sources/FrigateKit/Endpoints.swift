@@ -92,7 +92,8 @@ extension FrigateClient {
         try await getJSON("/review/event/\(Escape.segment(eventID))")
     }
 
-    /// Marks review items as reviewed for the current user.
+    /// Marks review items as reviewed for the current user. Marks are per user. Frigate queues its database writes, so
+    /// a mark can take a few seconds to show up in ``reviews(_:)``.
     public func markReviewed(_ ids: [String]) async throws {
         try await setReviewed(ids, true)
     }
@@ -174,9 +175,9 @@ extension FrigateClient {
     }
 
     /// An event's clip as mp4 bytes. For long clips, ``download(_:to:)`` with ``clipURL(_:)`` writes to a file
-    /// instead.
+    /// instead. ``maxResponseSize`` doesn't apply to clips.
     public func eventClip(_ id: String) async throws -> Data {
-        try await request("GET", "/events/\(Escape.segment(id))/clip.mp4")
+        try await send("GET", "/events/\(Escape.segment(id))/clip.mp4", capped: false).0
     }
 
     /// URL of an event's clip.
@@ -186,12 +187,15 @@ extension FrigateClient {
 
     /// A review item's clip as mp4 bytes.
     public func reviewClip(_ id: String) async throws -> Data {
-        try await request("GET", "/review/\(Escape.segment(id))/clip.mp4")
+        try await send("GET", "/review/\(Escape.segment(id))/clip.mp4", capped: false).0
     }
 
     /// An mp4 cut from a camera's recordings.
     public func recordingClip(camera: String, start: Timestamp, end: Timestamp) async throws -> Data {
-        try await request("GET", "/\(Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4")
+        try await send(
+            "GET", "/\(Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4",
+            capped: false
+        ).0
     }
 
     /// The camera's latest frame as JPEG bytes. `crop` doesn't apply here.

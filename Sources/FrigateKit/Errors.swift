@@ -1,7 +1,24 @@
 import Foundation
 
-/// Everything a call can fail with, apart from transport errors (`URLError`) and `CancellationError`, which are
-/// thrown as they are.
+/// A 2xx response body was bigger than ``FrigateClient/maxResponseSize``. `context` is the method and path.
+public struct ResponseTooLarge: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError {
+    /// The method and path of the call, such as `GET /config`.
+    public let context: String
+    /// The cap that was hit, in bytes.
+    public let limit: Int
+
+    public init(context: String, limit: Int) {
+        self.context = context
+        self.limit = limit
+    }
+
+    public var description: String { "frigate: \(context): response is larger than \(limit) bytes" }
+
+    public var errorDescription: String? { description }
+}
+
+/// Everything a call can fail with, apart from transport errors (`URLError`), `CancellationError` and
+/// ``ResponseTooLarge``, which are thrown as they are.
 public enum FrigateError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError {
     /// Frigate answered with a non-2xx status. `body` holds the first 64 KiB.
     case api(status: Int, message: String?, body: Data)

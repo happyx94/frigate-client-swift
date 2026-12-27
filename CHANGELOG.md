@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.2 (2026-12-27)
+
+Added:
+
+- `maxResponseSize:` caps how much a call reads into memory: JSON answers, snapshots, thumbnails, the latest
+  frame, the version, `request` and `requestWithResponse`. The default is 64 MiB (`FrigateClient.defaultMaxResponseSize`), checked
+  against `Content-Length` first and then while the body arrives. Going over throws the new `ResponseTooLarge`.
+  `nil` turns the cap off. The clip calls that return `Data` and `download(_:to:)` are not capped.
+- `SameOriginRedirects` also collects response bodies, which is how the read stops at the cap. With your own
+  session and another delegate, the body is read whole and checked after.
+
+Changed:
+
+- Bodies used to be read with no limit. If you read something bigger than 64 MiB through `request` or `getJSON`,
+  raise `maxResponseSize`.
+- Error bodies are now read only up to their first 64 KiB, which is all `FrigateError.api` keeps.
+- Docs: review marks are per user, and can take a few seconds to show up in `reviews` since Frigate queues its
+  database writes.
+- The Android CI messages say "need r27 or newer", and the Android module is checked before Glibc.
+
 ## 0.3.1 (2026-12-27)
 
 Fixed:

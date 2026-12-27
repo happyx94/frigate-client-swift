@@ -9,10 +9,15 @@ On port A:
   /api/cross         307 to port B (another origin)
   /api/file/<n>.bin  n bytes, needs "Bearer t.o.k"
   /api/missing.bin   404 with a JSON message
+  /api/sized/<n>     n bytes with Content-Length
+  /api/chunked/<n>   n bytes, chunked, no Content-Length
+  /api/stall         Content-Length of 100 MB, 600 bytes, then nothing for 20 s
+  /api/bigerror      500 with a 1 MiB chunked body
 """
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT_A = int(sys.argv[1]) if len(sys.argv) > 1 else 8091
@@ -46,6 +51,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, bytes(i % 251 for i in range(n)), "application/octet-stream")
         if port == PORT_A and path == "/api/missing.bin":
             return self.send(404, b'{"message":"Clip not found"}')
+        if port == PORT_A and path.startswith("/api/sized/"):
+            return self.send(200, b"s" * int(path[len("/api/sized/"):]), "application/octet-stream")
+        if port == PORT_A and path.startswith("/api/chunked/"):
+            return self.chunked(200, int(path[len("/api/chunked/"):]))
+        if port == PORT_A and path == "/api/bigerror":
+            return self.chunked(500, 1 << 20)
+        if port == PORT_A and path == "/api/stall":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(100_000_000))
+            self.end_headers()
+            # Apple's URLSession sniffs the first 512 bytes before it hands over the response.
+            self.wfile.write(b"s" * 600)
+            self.wfile.flush()
+            time.sleep(20)
+            self.close_connection = True
+            return
         self.send(404, b'{"detail":"Not Found"}')
 
     def redirect(self, code, location):
@@ -60,6 +82,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def chunked(self, code, n, size=16 << 10):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            sent = 0
+            while sent < n:
+                part = b"c" * min(size, n - sent)
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                self.wfile.flush()
+                sent += len(part)
+            self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def log_message(self, *args):
         pass

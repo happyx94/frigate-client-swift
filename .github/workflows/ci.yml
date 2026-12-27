@@ -55,7 +55,7 @@ jobs:
           if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
           for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken \
                    testLoginOn401SharedBetweenTasks testCancellation testProxyAndExtraHeaders \
-                   testCookieTransportAndRefresh; do
+                   testCookieTransportAndRefresh testResponseCap; do
             grep -qE "Test Case '.*$t.*' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
 

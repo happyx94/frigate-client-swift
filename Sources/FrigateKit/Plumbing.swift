@@ -8,19 +8,48 @@ import Foundation
 /// anywhere else. A redirect to another origin is not followed: the call fails with the 3xx status instead.
 ///
 /// ``FrigateClient`` uses this delegate for the session it creates. If you pass your own `URLSession`, give it this
-/// delegate (or one that does the same), otherwise redirects follow your session's policy:
+/// delegate (or one that does the same), otherwise redirects follow your session's policy. With this delegate the
+/// client also stops reading a body once it passes ``FrigateClient/maxResponseSize``; with another one the body is
+/// read whole and checked after, and the same goes for a delegate queue that runs more than one operation at a time.
 ///
 /// ```swift
 /// let config = URLSessionConfiguration.default
 /// config.httpCookieStorage = nil
 /// let session = URLSession(configuration: config, delegate: SameOriginRedirects(), delegateQueue: nil)
 /// ```
-public final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+public final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, Sendable {
     /// Headers not copied to the next request on a same-origin redirect. Every other header the previous request had
     /// is carried over when the new one lacks it, since Apple's `URLSession` drops `Authorization` on every redirect.
     static let notCarried: Set<String> = ["content-type", "content-length", "host", "transfer-encoding"]
 
+    /// Bodies the client is reading through this delegate, by task.
+    let collectors = Locked<[ObjectIdentifier: BodyCollector]>([:])
+
     public override init() {}
+
+    public func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        let collector = collectors.withLock { $0[ObjectIdentifier(dataTask)] }
+        if collector?.received(response) == false {
+            completionHandler(.cancel)
+            // swift-corelibs-foundation ignores the disposition, so cancel the task too.
+            dataTask.cancel()
+        } else {
+            completionHandler(.allow)
+        }
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let collector = collectors.withLock { $0[ObjectIdentifier(dataTask)] }
+        if collector?.received(data) == false { dataTask.cancel() }
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let collector = collectors.withLock { $0.removeValue(forKey: ObjectIdentifier(task)) }
+        collector?.finish(error)
+    }
 
     public func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -93,13 +122,122 @@ final class TaskHandle: Sendable {
     }
 }
 
+/// Collects one response body for ``SameOriginRedirects``. A 2xx body over `limit` stops the task and fails with
+/// ``ResponseTooLarge``. Other statuses keep only the first 64 KiB, which is all the error needs.
+final class BodyCollector: Sendable {
+    static let errorBodyLimit = 64 << 10
+
+    enum Outcome { case reading, tooLarge, truncated }
+
+    struct State {
+        var data = Data()
+        var response: HTTPURLResponse?
+        var outcome = Outcome.reading
+        var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
+    }
+
+    let limit: Int
+    let context: String
+    private let state: Locked<State>
+
+    init(limit: Int, context: String, continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>) {
+        self.limit = limit
+        self.context = context
+        state = Locked(State(continuation: continuation))
+    }
+
+    private func cap(_ status: Int) -> Int { (200..<300).contains(status) ? limit : Self.errorBodyLimit }
+
+    /// False when the task should stop: a 2xx response whose `Content-Length` is over the cap.
+    func received(_ response: URLResponse) -> Bool {
+        state.withLock { s in
+            guard s.outcome == .reading else { return false }
+            s.response = response as? HTTPURLResponse
+            if response.expectedContentLength > 0 {
+                s.data.reserveCapacity(Int(min(response.expectedContentLength, Int64(min(limit, 1 << 20)))))
+            }
+            guard let http = s.response, (200..<300).contains(http.statusCode),
+                response.expectedContentLength > Int64(limit)
+            else { return true }
+            s.outcome = .tooLarge
+            return false
+        }
+    }
+
+    /// False when the task should stop because the body passed its cap.
+    func received(_ chunk: Data) -> Bool {
+        state.withLock { s in
+            guard s.outcome == .reading else { return false }
+            let max = cap(s.response?.statusCode ?? 200)
+            if chunk.count > max - s.data.count {
+                if let status = s.response?.statusCode, !(200..<300).contains(status) {
+                    s.data.append(chunk.prefix(max - s.data.count))
+                    s.outcome = .truncated
+                } else {
+                    s.outcome = .tooLarge
+                    s.data = Data()
+                }
+                return false
+            }
+            s.data.append(chunk)
+            return true
+        }
+    }
+
+    func finish(_ error: (any Error)?) {
+        let (c, result) = state.withLock { s -> (CheckedContinuation<(Data, HTTPURLResponse), any Error>?, Result<(Data, HTTPURLResponse), any Error>) in
+            let c = s.continuation
+            s.continuation = nil
+            let result: Result<(Data, HTTPURLResponse), any Error>
+            switch s.outcome {
+            case .tooLarge: result = .failure(ResponseTooLarge(context: context, limit: limit))
+            case .truncated:
+                if let http = s.response { result = .success((s.data, http)) } else { result = .failure(FrigateError.invalidResponse) }
+            case .reading:
+                if let error { result = .failure(error) }
+                else if let http = s.response { result = .success((s.data, http)) }
+                else { result = .failure(FrigateError.invalidResponse) }
+            }
+            s.data = Data()
+            return (c, result)
+        }
+        c?.resume(with: result)
+    }
+}
+
 extension URLSession {
     /// `data(for:)` built on the completion-handler API, which every Foundation has. Cancelling the Swift task
-    /// cancels the request.
-    func fetch(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let result = try await Self.cancellable { handle in try await self.rawFetch(request, handle) }
+    /// cancels the request. With a `limit`, a 2xx body over it throws ``ResponseTooLarge``: when the session's
+    /// delegate is ``SameOriginRedirects`` the read stops there, otherwise the body is read whole and checked after.
+    func fetch(_ request: URLRequest, limit: Int? = nil, context: String = "") async throws -> (Data, HTTPURLResponse) {
+        let result: (Data, HTTPURLResponse)
+        // Chunks have to arrive in order, so collecting needs a serial delegate queue (the default).
+        if let limit, let collectors = delegate as? SameOriginRedirects, delegateQueue.maxConcurrentOperationCount == 1 {
+            result = try await Self.cancellable { handle in try await self.rawCollect(request, limit, context, collectors, handle) }
+        } else {
+            result = try await Self.cancellable { handle in try await self.rawFetch(request, handle) }
+            if let limit, (200..<300).contains(result.1.statusCode), result.0.count > limit {
+                throw ResponseTooLarge(context: context, limit: limit)
+            }
+        }
         try Task.checkCancellation()
         return result
+    }
+
+    private func rawCollect(
+        _ request: URLRequest, _ limit: Int, _ context: String, _ owner: SameOriginRedirects, _ handle: TaskHandle
+    ) async throws -> (Data, HTTPURLResponse) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, HTTPURLResponse), any Error>) in
+                let task = dataTask(with: request)
+                let collector = BodyCollector(limit: limit, context: context, continuation: c)
+                owner.collectors.withLock { $0[ObjectIdentifier(task)] = collector }
+                handle.set(task)
+                task.resume()
+            }
+        } onCancel: {
+            handle.cancel()
+        }
     }
 
     private func rawFetch(_ request: URLRequest, _ handle: TaskHandle) async throws -> (Data, HTTPURLResponse) {

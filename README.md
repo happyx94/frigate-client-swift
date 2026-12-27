@@ -17,7 +17,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.1"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.2"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -75,6 +75,9 @@ Fields this version doesn't model are kept in each type's `extra` dictionary, so
 decoding. `Severity` works the same way: a value this version doesn't know keeps its raw string and has
 `isKnown == false`. Times are `Timestamp` values (Unix seconds, the way Frigate sends them) and convert to `Date`.
 
+Review marks are per user. Frigate queues its database writes, so a mark can take a few seconds to show up in
+`reviews`.
+
 Clips can be large. `download(_:to:)` streams one to a file with the client's auth:
 
 ```swift
@@ -86,6 +89,11 @@ try await frigate.download(try frigate.clipURL(eventID), to: URL(fileURLWithPath
 Non-2xx answers throw `FrigateError.api(status:message:body:)` with Frigate's message when it sent one, so
 `error.isNotFound` and `error.isUnauthorized` cover the common checks. `{"success": false}` on a 2xx throws
 `.rejected`. Network failures come through as `URLError`.
+
+A 2xx body over 64 MiB throws `ResponseTooLarge` instead of filling memory. Change the cap with
+`maxResponseSize:` (nil turns it off). The clip calls that return `Data` and `download(_:to:)` aren't capped.
+With your own `URLSession`, the read stops at the cap only if its delegate is `SameOriginRedirects`; otherwise the
+body is read whole and then checked.
 
 ## Redirects
 

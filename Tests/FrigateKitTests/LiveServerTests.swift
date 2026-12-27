@@ -1,6 +1,10 @@
 import Foundation
 import XCTest
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 @testable import FrigateKit
 
 /// Runs against scripts/test_server.py, which CI starts on 8091 and 8092. Skips without TEST_SERVER, and fails
@@ -52,5 +56,70 @@ final class LiveServerTests: XCTestCase {
         await assertThrows(try await c.download(URL(string: "\(try server())/apix/file/1.bin")!, to: dest))
         let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         XCTAssertEqual(left, ["clip.mp4"])
+    }
+
+    func testResponseCap() async throws {
+        let base = try server()
+        let c = try FrigateClient(base, maxResponseSize: 1000)
+        func tooLarge(_ path: String, file: StaticString = #filePath, line: UInt = #line) async {
+            do {
+                let data = try await c.request("GET", path)
+                XCTFail("\(path): got \(data.count) bytes", file: file, line: line)
+            } catch let e as ResponseTooLarge {
+                XCTAssertEqual(e, ResponseTooLarge(context: "GET \(path)", limit: 1000), file: file, line: line)
+            } catch {
+                XCTFail("\(path): \(error)", file: file, line: line)
+            }
+        }
+        await tooLarge("/sized/2000")
+        await tooLarge("/chunked/40000")
+        let atCap = try await c.request("GET", "/chunked/1000")
+        XCTAssertEqual(atCap.count, 1000)
+
+        // Content-Length over the cap fails at once, without waiting for a body that never comes.
+        // This is the test that proves the up-front check: /stall sends only 600 bytes, under the cap.
+        let start = Date()
+        await tooLarge("/stall")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+
+        // Error bodies keep their first 64 KiB, whatever the cap.
+        await assertThrows(try await c.request("GET", "/bigerror")) {
+            XCTAssertEqual($0.status, 500)
+            if case .api(_, _, let body) = $0 { XCTAssertEqual(body.count, 64 << 10) }
+        }
+
+        // Clips aren't capped.
+        let clip = try await c.send("GET", "/chunked/40000", capped: false).0
+        XCTAssertEqual(clip.count, 40000)
+
+        // The default cap and no cap let a bigger body through.
+        let big = try await FrigateClient(base).request("GET", "/chunked/300000")
+        XCTAssertEqual(big.count, 300_000)
+        let uncapped = try await FrigateClient(base, maxResponseSize: nil).request("GET", "/sized/300000")
+        XCTAssertEqual(uncapped.count, 300_000)
+
+        // A session with another delegate reads the whole body, then checks it.
+        let own = try FrigateClient(base, session: URLSession(configuration: .ephemeral), maxResponseSize: 1000)
+        do {
+            _ = try await own.request("GET", "/chunked/40000")
+            XCTFail("own session: no error")
+        } catch let e as ResponseTooLarge {
+            XCTAssertEqual(e.limit, 1000)
+        }
+        let fine = try await own.request("GET", "/sized/1000")
+        XCTAssertEqual(fine.count, 1000)
+
+        // Cancelling mid-read still works on the collecting path.
+        let roomy = try FrigateClient(base, maxResponseSize: 200_000_000)
+        let cancelStart = Date()
+        let slow = Task { try await roomy.request("GET", "/stall") }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        slow.cancel()
+        do {
+            _ = try await slow.value
+            XCTFail("cancelled: no error")
+        } catch is CancellationError {
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(cancelStart), 10)
     }
 }

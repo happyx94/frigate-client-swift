@@ -119,7 +119,10 @@ public final class FrigateClient: Sendable {
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.3.1"
+    public static let libraryVersion = "0.3.2"
+
+    /// How much a call reads into memory by default: 64 MiB. See ``maxResponseSize``.
+    public static let defaultMaxResponseSize = 64 << 20
 
     /// The default User-Agent.
     public static let defaultUserAgent = "frigate-client-swift/\(libraryVersion)"
@@ -138,6 +141,13 @@ public final class FrigateClient: Sendable {
     /// In cookie mode, a `Cookie` from `headers`, sent ahead of Frigate's cookie.
     let extraCookie: String?
     let state: Locked<LoginState>
+
+    /// The most a call reads into memory, in bytes, or nil for no cap. It covers JSON answers, snapshots, thumbnails,
+    /// the latest frame, the version, ``request(_:_:query:json:)`` and ``requestWithResponse(_:_:query:json:)``. A bigger 2xx body throws ``ResponseTooLarge``
+    /// instead of filling memory, for example when the base URL points at the wrong server. `Content-Length` is
+    /// checked first, then the bytes as they arrive. The clip calls that return `Data` aren't capped; for long clips
+    /// use ``download(_:to:)``, which writes to a file.
+    public let maxResponseSize: Int?
 
     struct LoginState {
         var token: String?
@@ -161,12 +171,19 @@ public final class FrigateClient: Sendable {
     ///   - headers: Extra headers on every request, such as a service token for a proxy in front of Frigate. They
     ///     can't replace `Content-Type`, `Content-Length`, `Host`, `User-Agent`, or the `Authorization` header the
     ///     client's own auth uses. In cookie mode a `Cookie` here is sent ahead of Frigate's cookie.
+    ///   - maxResponseSize: The most a call reads into memory, 64 MiB by default; nil turns the cap off. See
+    ///     ``maxResponseSize``.
     public init(
         _ baseURL: String, auth: Auth = .none, session: URLSession? = nil, timeout: TimeInterval = 60,
         cookieName: String = FrigateClient.defaultCookieName, userAgent: String = FrigateClient.defaultUserAgent,
-        tokenTransport: TokenTransport = .bearer, proxy: ProxyAuth? = nil, headers: [String: String] = [:]
+        tokenTransport: TokenTransport = .bearer, proxy: ProxyAuth? = nil, headers: [String: String] = [:],
+        maxResponseSize: Int? = FrigateClient.defaultMaxResponseSize
     ) throws {
         self.baseURL = try Self.parseBase(baseURL)
+        if let maxResponseSize, maxResponseSize <= 0 {
+            throw FrigateError.invalidArgument("maxResponseSize must be positive, or nil for no cap")
+        }
+        self.maxResponseSize = maxResponseSize
         if cookieName.isEmpty || !isHeaderSafe(cookieName) {
             throw FrigateError.invalidArgument("cookie name is empty or not a valid header value")
         }
@@ -327,7 +344,7 @@ public final class FrigateClient: Sendable {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["user": user, "password": password])
-        let (data, response) = try await session.fetch(request)
+        let (data, response) = try await session.fetch(request, limit: maxResponseSize, context: "POST /login")
         guard (200..<300).contains(response.statusCode) else {
             throw FrigateError.fromBody(status: response.statusCode, body: data.prefix(64 << 10))
         }
@@ -420,7 +437,8 @@ public final class FrigateClient: Sendable {
     /// ``FrigateError/api(status:message:body:)``. A 401 with ``Auth/login(user:password:token:)`` logs in and
     /// retries once.
     ///
-    /// For endpoints this library doesn't wrap. `path` is relative to `/api`.
+    /// For endpoints this library doesn't wrap. `path` is relative to `/api`. The body is read into memory, up to
+    /// ``maxResponseSize``.
     public func request(
         _ method: String, _ path: String, query: [(String, String)] = [], json body: JSONValue? = nil
     ) async throws -> Data {
@@ -430,7 +448,7 @@ public final class FrigateClient: Sendable {
     /// Like ``request(_:_:query:json:)``, but also returns the response, for its headers and exact status.
     ///
     /// Non-2xx answers still throw, so the status is always 2xx. After a same-origin redirect, the response is the
-    /// final one.
+    /// final one. The body is capped at ``maxResponseSize`` too.
     public func requestWithResponse(
         _ method: String, _ path: String, query: [(String, String)] = [], json body: JSONValue? = nil
     ) async throws -> (data: Data, response: HTTPURLResponse) {
@@ -493,14 +511,16 @@ public final class FrigateClient: Sendable {
         return r
     }
 
-    func send(_ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil)
-        async throws -> (Data, HTTPURLResponse)
-    {
+    func send(
+        _ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil, capped: Bool = true
+    ) async throws -> (Data, HTTPURLResponse) {
         guard Self.isToken(method) else { throw FrigateError.invalidArgument("bad HTTP method \(method.debugDescription)") }
         let raw = try body.map { try JSONEncoder().encode($0) }
         let target = try url(path, query: query)
         return try await withAuthRetry { token in
-            try await self.session.fetch(self.makeRequest(method, target, token: token, body: raw))
+            try await self.session.fetch(
+                self.makeRequest(method, target, token: token, body: raw), limit: capped ? self.maxResponseSize : nil,
+                context: "\(method) \(path)")
         } response: { data, response in
             (response, data)
         }
