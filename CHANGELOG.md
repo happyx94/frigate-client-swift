@@ -6,6 +6,8 @@
   test server cases. Before, Android was build only.
 - `testChangelogMatchesVersion` skips on Android, where the source tree isn't on the device.
 - The Android test build treats warnings as errors too.
+- The Android job boots a fresh emulator each run instead of restoring a cached snapshot, which
+  had started to hang or fail before the tests ran.
 
 ## 0.3.2 (2026-12-27)
 
