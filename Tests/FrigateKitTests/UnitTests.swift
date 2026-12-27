@@ -87,12 +87,16 @@ final class SeverityTests: XCTestCase {
     }
 
     func testChangelogMatchesVersion() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let log = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        // An "Unreleased" section on top is fine; the newest released version must match.
-        let heading = log.split(separator: "\n").first { $0.hasPrefix("## ") && $0 != "## Unreleased" }
-        XCTAssertEqual(heading?.split(separator: " ").dropFirst().first.map(String.init), FrigateClient.libraryVersion)
+        #if os(Android)
+            throw XCTSkip("the source tree is not on the device")
+        #else
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent()
+            let log = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
+            // An "Unreleased" section on top is fine; the newest released version must match.
+            let heading = log.split(separator: "\n").first { $0.hasPrefix("## ") && $0 != "## Unreleased" }
+            XCTAssertEqual(heading?.split(separator: " ").dropFirst().first.map(String.init), FrigateClient.libraryVersion)
+        #endif
     }
 }
 

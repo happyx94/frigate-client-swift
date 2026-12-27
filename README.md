@@ -5,7 +5,7 @@
 [![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fhappyx94%2Ffrigate-client-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/happyx94/frigate-client-swift)
 
 Swift client for the [Frigate](https://frigate.video) NVR HTTP API: events, review items, recordings, snapshots and
-stats. No dependencies, Swift 6 language mode, works on Apple platforms and Linux, and builds for Android. CI runs the
+stats. No dependencies, Swift 6 language mode, works on Apple platforms, Linux and Android. CI runs the
 tests against a real Frigate 0.18 container.
 
 Unofficial. Not affiliated with Frigate or its authors.
@@ -22,7 +22,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
 watchOS 9, visionOS 1 or Linux with Swift 6.0 or newer, or Android with the Swift SDK for Android
-(built in CI with Swift 6.4; tests don't run there yet). On Android, set `TMPDIR` to your app's cache directory
+(CI runs the tests on an Android emulator with Swift 6.4). On Android, set `TMPDIR` to your app's cache directory
 before calling `download(_:to:)`, since Foundation's default temporary directory isn't writable by apps.
 
 ## Use

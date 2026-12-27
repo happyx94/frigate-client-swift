@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- CI runs the tests on an Android emulator (x86_64, API 28, Swift 6.4.4), including the local
+  test server cases. Before, Android was build only.
+- `testChangelogMatchesVersion` skips on Android, where the source tree isn't on the device.
+
 ## 0.3.2 (2026-12-27)
 
 Added:
