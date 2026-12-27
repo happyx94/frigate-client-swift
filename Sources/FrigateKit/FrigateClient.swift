@@ -119,7 +119,7 @@ public final class FrigateClient: Sendable {
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.3.0"
+    public static let libraryVersion = "0.3.1"
 
     /// The default User-Agent.
     public static let defaultUserAgent = "frigate-client-swift/\(libraryVersion)"

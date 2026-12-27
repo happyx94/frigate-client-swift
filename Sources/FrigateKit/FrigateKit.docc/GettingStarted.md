@@ -7,7 +7,7 @@ Connect to a Frigate server, list events and fetch their media.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.1"),
 ```
 
 Then add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target.

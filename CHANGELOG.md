@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (2026-12-27)
+
+Fixed:
+
+- Builds for Android. `download(_:to:)` read `errno` without importing the Android module, so the package failed
+  to compile with the Swift SDK for Android.
+
+Added:
+
+- CI builds the library and tests for Android (Swift 6.4.4 with the official SDK).
+- README note: on Android, set `TMPDIR` to the app's cache directory before `download(_:to:)`.
+
 ## 0.3.0 (2026-12-26)
 
 Added:
