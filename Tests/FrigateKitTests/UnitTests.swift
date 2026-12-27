@@ -90,7 +90,8 @@ final class SeverityTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         let log = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        let heading = log.split(separator: "\n").first { $0.hasPrefix("## ") }
+        // An "Unreleased" section on top is fine; the newest released version must match.
+        let heading = log.split(separator: "\n").first { $0.hasPrefix("## ") && $0 != "## Unreleased" }
         XCTAssertEqual(heading?.split(separator: " ").dropFirst().first.map(String.init), FrigateClient.libraryVersion)
     }
 }
