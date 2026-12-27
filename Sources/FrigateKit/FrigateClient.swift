@@ -20,7 +20,7 @@ public final class FrigateClient: Sendable {
     public enum Auth: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         /// No auth, such as the internal port 5000.
         case none
-        /// A JWT from an earlier login, sent as a Bearer token. It isn't refreshed when it expires.
+        /// A JWT from an earlier login, sent the way ``TokenTransport`` says. Frigate only refreshes it in cookie mode.
         case token(String)
         /// Logs in on the first 401 and again when the token expires. Start from `token` if you saved one.
         case login(user: String, password: String, token: String? = nil)
@@ -42,11 +42,84 @@ public final class FrigateClient: Sendable {
         public var customMirror: Mirror { Mirror(self, children: ["auth": description]) }
     }
 
+    /// How a token goes to Frigate.
+    public enum TokenTransport: Sendable {
+        /// `Authorization: Bearer <token>`. Frigate never refreshes a token sent this way.
+        case bearer
+        /// `Cookie: frigate_token=<token>`, the way the web UI sends it. Frigate hands back a fresh token when one is
+        /// within `auth.refresh_time` of expiring, and the client picks it up, so a ``Auth/token(_:)`` session keeps
+        /// going as long as it's used. It also leaves `Authorization` free for a proxy in front of Frigate.
+        case cookie
+    }
+
+    /// Frigate's proxy auth headers (the `proxy:` section of the Frigate config), sent on every request.
+    ///
+    /// `secret` goes in `X-Proxy-Secret` and has to match `proxy.auth_secret`. Once that's set, Frigate turns away
+    /// any request on the authenticated port without it, even one with a valid token.
+    ///
+    /// `user` and `role` are only read when Frigate's own auth is off. Their header names have to match
+    /// `proxy.header_map`, and Frigate trusts them as-is, so only send them where nothing else can reach Frigate.
+    ///
+    /// ```swift
+    /// let proxy = FrigateClient.ProxyAuth(
+    ///     secret: secret, user: .init("Remote-User", "nvr-bot"), role: .init("Remote-Groups", "admin"))
+    /// let frigate = try FrigateClient("https://nvr.internal:8971", proxy: proxy)
+    /// ```
+    public struct ProxyAuth: Sendable, Hashable, CustomStringConvertible, CustomDebugStringConvertible,
+        CustomReflectable
+    {
+        /// One header name and value.
+        public struct Header: Sendable, Hashable {
+            public var name: String
+            public var value: String
+
+            public init(_ name: String, _ value: String) {
+                self.name = name
+                self.value = value
+            }
+        }
+
+        /// Sent as `X-Proxy-Secret`.
+        public var secret: String?
+        /// The user header, named as in `proxy.header_map.user`.
+        public var user: Header?
+        /// The role header, named as in `proxy.header_map.role`. Several roles or groups go in one value, split by
+        /// `proxy.separator`.
+        public var role: Header?
+
+        public init(secret: String? = nil, user: Header? = nil, role: Header? = nil) {
+            self.secret = secret
+            self.user = user
+            self.role = role
+        }
+
+        /// The headers to send, in a stable order.
+        public var headers: [(String, String)] {
+            var out: [(String, String)] = []
+            if let secret { out.append(("X-Proxy-Secret", secret)) }
+            if let user { out.append((user.name, user.value)) }
+            if let role { out.append((role.name, role.value)) }
+            return out
+        }
+
+        public var description: String {
+            var parts: [String] = []
+            if secret != nil { parts.append("secret: <hidden>") }
+            if let user { parts.append("user: \(user.name): \(user.value.debugDescription)") }
+            if let role { parts.append("role: \(role.name): \(role.value.debugDescription)") }
+            return "ProxyAuth(\(parts.joined(separator: ", ")))"
+        }
+
+        public var debugDescription: String { description }
+
+        public var customMirror: Mirror { Mirror(self, children: ["proxy": description]) }
+    }
+
     /// The default name of Frigate's session cookie.
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.2.0"
+    public static let libraryVersion = "0.3.0"
 
     /// The default User-Agent.
     public static let defaultUserAgent = "frigate-client-swift/\(libraryVersion)"
@@ -59,6 +132,11 @@ public final class FrigateClient: Sendable {
     let auth: Auth
     let cookieName: String
     let userAgent: String
+    let tokenTransport: TokenTransport
+    /// Extra and proxy headers, checked once in init.
+    let extraHeaders: [(String, String)]
+    /// In cookie mode, a `Cookie` from `headers`, sent ahead of Frigate's cookie.
+    let extraCookie: String?
     let state: Locked<LoginState>
 
     struct LoginState {
@@ -78,9 +156,15 @@ public final class FrigateClient: Sendable {
     ///   - timeout: Request timeout for the session the client makes. Ignored when you pass a session.
     ///   - cookieName: Frigate's session cookie, if you renamed it in the config.
     ///   - userAgent: The User-Agent header.
+    ///   - tokenTransport: How the token goes to Frigate. See ``TokenTransport``.
+    ///   - proxy: Frigate's proxy auth headers. See ``ProxyAuth``.
+    ///   - headers: Extra headers on every request, such as a service token for a proxy in front of Frigate. They
+    ///     can't replace `Content-Type`, `Content-Length`, `Host`, `User-Agent`, or the `Authorization` header the
+    ///     client's own auth uses. In cookie mode a `Cookie` here is sent ahead of Frigate's cookie.
     public init(
         _ baseURL: String, auth: Auth = .none, session: URLSession? = nil, timeout: TimeInterval = 60,
-        cookieName: String = FrigateClient.defaultCookieName, userAgent: String = FrigateClient.defaultUserAgent
+        cookieName: String = FrigateClient.defaultCookieName, userAgent: String = FrigateClient.defaultUserAgent,
+        tokenTransport: TokenTransport = .bearer, proxy: ProxyAuth? = nil, headers: [String: String] = [:]
     ) throws {
         self.baseURL = try Self.parseBase(baseURL)
         if cookieName.isEmpty || !isHeaderSafe(cookieName) {
@@ -94,6 +178,47 @@ public final class FrigateClient: Sendable {
         case .none, .basic: break
         }
         if let token { try Self.checkToken(token) }
+        if tokenTransport == .cookie {
+            if !Self.isToken(cookieName) { throw FrigateError.invalidArgument("cookie name has characters a Cookie header can't carry") }
+            if let token, !Self.isCookieSafe(token) {
+                throw FrigateError.invalidArgument("token has characters a Cookie header can't carry")
+            }
+        }
+        var reserved: Set<String> = ["content-type", "content-length", "host", "user-agent", "transfer-encoding", "connection"]
+        var cookieMode = false
+        switch auth {
+        case .basic: reserved.insert("authorization")
+        case .token, .login:
+            if tokenTransport == .bearer { reserved.insert("authorization") } else { cookieMode = true }
+        case .none: break
+        }
+        if let secret = proxy?.secret, secret.isEmpty { throw FrigateError.invalidArgument("proxy secret is empty") }
+        var cookie: String?
+        var extra: [(String, String)] = []
+        var seen: Set<String> = []
+        // Proxy headers first, then the rest sorted, so requests come out the same every time.
+        for (name, value) in (proxy?.headers ?? []) + headers.sorted(by: { $0.key < $1.key }).map({ ($0.key, $0.value) }) {
+            let key = name.lowercased()
+            // Errors name the header but never repeat its value, which may be a secret.
+            guard Self.isToken(name) else { throw FrigateError.invalidArgument("bad header name \(name.debugDescription)") }
+            guard isHeaderSafe(value) else { throw FrigateError.invalidArgument("header \(name) has a bad value") }
+            guard !reserved.contains(key) else { throw FrigateError.invalidArgument("header \(name) is set by the client") }
+            guard seen.insert(key).inserted else { throw FrigateError.invalidArgument("header \(name) is given twice") }
+            if cookieMode && key == "cookie" {
+                // A proxy's own cookie rides along with Frigate's, but can't bring its own copy of Frigate's.
+                let names = value.split(separator: ";").map { $0.split(separator: "=", maxSplits: 1).first?
+                    .trimmingCharacters(in: .whitespaces) ?? "" }
+                guard !names.contains(cookieName) else {
+                    throw FrigateError.invalidArgument("Cookie header already has \(cookieName)")
+                }
+                cookie = value
+                continue
+            }
+            extra.append((name, value))
+        }
+        self.tokenTransport = tokenTransport
+        extraHeaders = extra
+        extraCookie = cookie
         if case .basic(let user, _) = auth, user.contains(":") {
             throw FrigateError.invalidArgument("basic auth user can't contain a colon")
         }
@@ -121,6 +246,22 @@ public final class FrigateClient: Sendable {
 
     /// The current token, after a login or the one you passed. Save it to skip a login next time.
     public var token: String? { state.withLock { $0.token } }
+
+    /// The headers the client would send now: its auth, proxy and extra headers. For players and image views that
+    /// load ``url(_:query:)`` themselves, such as `AVURLAsset` with `AVURLAssetHTTPHeaderFieldsKey`.
+    ///
+    /// The token in them is the current one. It isn't logged in again or refreshed for you, so ask again after a 401.
+    /// Names keep the casing you gave them.
+    public func requestHeaders() -> [String: String] {
+        let r = makeRequest("GET", baseURL, token: token, body: nil)
+        return r.allHTTPHeaderFields ?? [:]
+    }
+
+    static func isCookieSafe(_ s: String) -> Bool {
+        // RFC 6265 cookie-octet.
+        !s.isEmpty && s.utf8.allSatisfy { b in b == 0x21 || (0x23...0x2B).contains(b) || (0x2D...0x3A).contains(b)
+            || (0x3C...0x5B).contains(b) || (0x5D...0x7E).contains(b) }
+    }
 
     static func checkToken(_ t: String) throws {
         if t.isEmpty || !isHeaderSafe(t) {
@@ -177,6 +318,12 @@ public final class FrigateClient: Sendable {
         let target = try url("/login")
         var request = URLRequest(url: target)
         request.httpMethod = "POST"
+        for (name, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: name) }
+        if tokenTransport == .cookie {
+            // Keep a caller's session from adding stored cookies next to ours.
+            request.httpShouldHandleCookies = false
+            if let extraCookie { request.setValue(extraCookie, forHTTPHeaderField: "Cookie") }
+        }
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["user": user, "password": password])
@@ -185,13 +332,30 @@ public final class FrigateClient: Sendable {
             throw FrigateError.fromBody(status: response.statusCode, body: data.prefix(64 << 10))
         }
         guard let token = Self.tokenFromCookies(response, url: target, name: cookieName),
-            (try? Self.checkToken(token)) != nil
+            (try? Self.checkToken(token)) != nil, tokenTransport == .bearer || Self.isCookieSafe(token)
         else { throw FrigateError.noToken }
         state.withLock { $0.token = token }
         return token
     }
 
     static func tokenFromCookies(_ response: HTTPURLResponse, url: URL, name: String) -> String? {
+        let pairs = cookiePairs(response, url: url)
+        if let hit = pairs.first(where: { $0.0 == name }), !hit.1.isEmpty { return hit.1 }
+        let jwts = pairs.filter { $0.1.filter { $0 == "." }.count == 2 }
+        return jwts.count == 1 ? jwts[0].1 : nil
+    }
+
+    /// Takes the fresh token Frigate sends back for a cookie session near its end. Only the named cookie counts, and
+    /// only when the token sent is still the current one, so a newer login is never replaced by an older refresh.
+    func adoptRefreshedToken(_ response: HTTPURLResponse, sent: String?) {
+        guard tokenTransport == .cookie, let sent, let url = response.url,
+            let fresh = Self.cookiePairs(response, url: url).first(where: { $0.0 == cookieName })?.1,
+            fresh != sent, Self.isCookieSafe(fresh), (try? Self.checkToken(fresh)) != nil
+        else { return }
+        state.withLock { if $0.token == sent { $0.token = fresh } }
+    }
+
+    static func cookiePairs(_ response: HTTPURLResponse, url: URL) -> [(String, String)] {
         var pairs: [(String, String)] = []
         let headers = response.allHeaderFields.reduce(into: [String: String]()) { out, kv in
             if let k = kv.key as? String, let v = kv.value as? String { out[k] = v }
@@ -207,9 +371,7 @@ public final class FrigateClient: Sendable {
                     (first[..<eq].trimmingCharacters(in: .whitespaces), String(first[first.index(after: eq)...])))
             }
         }
-        if let hit = pairs.first(where: { $0.0 == name }), !hit.1.isEmpty { return hit.1 }
-        let jwts = pairs.filter { $0.1.filter { $0 == "." }.count == 2 }
-        return jwts.count == 1 ? jwts[0].1 : nil
+        return pairs
     }
 
     func relogin(seen generation: Int, rejected: String?, user: String, password: String) async throws {
@@ -306,12 +468,23 @@ public final class FrigateClient: Sendable {
     func makeRequest(_ method: String, _ url: URL, token: String?, body: Data?) -> URLRequest {
         var r = URLRequest(url: url)
         r.httpMethod = method
+        for (name, value) in extraHeaders { r.setValue(value, forHTTPHeaderField: name) }
         r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if case .basic(let user, let password) = auth {
             let raw = Data("\(user):\(password ?? "")".utf8).base64EncodedString()
             r.setValue("Basic \(raw)", forHTTPHeaderField: "Authorization")
         } else if let token {
-            r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            switch tokenTransport {
+            case .bearer: r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            case .cookie:
+                let own = "\(cookieName)=\(token)"
+                r.setValue(extraCookie.map { "\($0); \(own)" } ?? own, forHTTPHeaderField: "Cookie")
+            }
+        }
+        if tokenTransport == .cookie {
+            // Keep a caller's session from adding a stored, older copy of Frigate's cookie.
+            r.httpShouldHandleCookies = false
+            if token == nil, let extraCookie { r.setValue(extraCookie, forHTTPHeaderField: "Cookie") }
         }
         if let body {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -343,7 +516,10 @@ public final class FrigateClient: Sendable {
             let (sent, generation) = state.withLock { ($0.token, $0.generation) }
             let result = try await attempt(sent)
             let (http, data) = try response(result)
-            if (200..<300).contains(http.statusCode) { return result }
+            if (200..<300).contains(http.statusCode) {
+                adoptRefreshedToken(http, sent: sent)
+                return result
+            }
             if http.statusCode == 401, !retried, case .login(let user, let password, _) = auth {
                 try await relogin(seen: generation, rejected: sent, user: user, password: password)
                 retried = true

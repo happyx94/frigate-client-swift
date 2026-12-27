@@ -3,6 +3,10 @@ mqtt:
   enabled: false
 auth:
   enabled: true
+  # Equal to the default session length, so every cookie request gets a refreshed token.
+  refresh_time: 86400
+proxy:
+  auth_secret: "{FRIGATE_PROXY_SECRET}"
 detectors:
   cpu1:
     type: cpu

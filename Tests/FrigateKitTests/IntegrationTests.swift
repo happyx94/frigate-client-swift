@@ -145,7 +145,9 @@ final class IntegrationTests: XCTestCase {
         let anon = try FrigateClient(url)
         await assertThrows(try await anon.stats()) { XCTAssertTrue($0.isUnauthorized, "\($0)") }
 
-        let c = try FrigateClient(url, auth: .login(user: user, password: password))
+        // CI sets a proxy secret, so this 401 can come from the missing secret as well as the missing token.
+        let proxy = ProcessInfo.processInfo.environment["FRIGATE_PROXY_SECRET"].map { FrigateClient.ProxyAuth(secret: $0) }
+        let c = try FrigateClient(url, auth: .login(user: user, password: password), proxy: proxy)
         async let names = c.cameraNames()
         async let version = c.version()
         let (n, v) = try await (names, version)
@@ -153,7 +155,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(v.isEmpty)
         let token = try XCTUnwrap(c.token)
 
-        let again = try FrigateClient(url, auth: .token(token))
+        let again = try FrigateClient(url, auth: .token(token), proxy: proxy)
         let names2 = try await again.cameraNames()
         XCTAssertEqual(names2, ["test_cam"])
 
@@ -161,5 +163,36 @@ final class IntegrationTests: XCTestCase {
             XCTAssertTrue($0.isUnauthorized, "\($0)")
         }
         print("passed: auth port")
+    }
+
+    /// CI sets proxy.auth_secret, and auth.refresh_time equal to the session length so every cookie request refreshes.
+    func testProxySecretAndCookieSession() async throws {
+        let url = try env("FRIGATE_AUTH_URL")
+        let user = try env("FRIGATE_USER")
+        let password = try env("FRIGATE_PASSWORD")
+        let proxy = FrigateClient.ProxyAuth(secret: try env("FRIGATE_PROXY_SECRET"))
+
+        // Login itself doesn't check the proxy secret.
+        let token = try await FrigateClient(url).login(user: user, password: password)
+
+        // Without the secret, or with a wrong one, a valid token is turned away.
+        await assertThrows(try await FrigateClient(url, auth: .token(token)).cameraNames()) {
+            XCTAssertTrue($0.isUnauthorized, "\($0)")
+        }
+        let wrong = try FrigateClient(url, auth: .token(token), proxy: .init(secret: "not-the-secret"))
+        await assertThrows(try await wrong.cameraNames()) { XCTAssertTrue($0.isUnauthorized, "\($0)") }
+
+        // Same token as a cookie: Frigate refreshes it and the client keeps the new one.
+        let cookie = try FrigateClient(url, auth: .token(token), tokenTransport: .cookie, proxy: proxy)
+        try await Task.sleep(nanoseconds: 1_100_000_000)  // a new token needs a later iat
+        let names = try await cookie.cameraNames()
+        XCTAssertEqual(names, ["test_cam"])
+        let fresh = try XCTUnwrap(cookie.token)
+        XCTAssertNotEqual(fresh, token)
+        let check = try FrigateClient(url, auth: .token(fresh), proxy: proxy)
+        let names2 = try await check.cameraNames()
+        XCTAssertEqual(names2, ["test_cam"])
+        XCTAssertEqual(cookie.requestHeaders()["X-Proxy-Secret"], proxy.secret)
+        print("passed: proxy secret and cookie session")
     }
 }

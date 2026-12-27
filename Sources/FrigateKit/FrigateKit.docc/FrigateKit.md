@@ -24,6 +24,7 @@ Unofficial. Not affiliated with Frigate or its authors.
 - <doc:GettingStarted>
 - ``FrigateClient``
 - ``FrigateClient/Auth``
+- <doc:ProxiesAndSessions>
 
 ### Events
 

@@ -17,7 +17,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.2.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -52,6 +52,11 @@ let saved = frigate.token  // pass it back as .login(user:password:token:) next 
 
 Behind a reverse proxy with basic auth, use `.basic(user:password:)`. A token from somewhere else goes in
 `.token(_:)`.
+
+If the Frigate config sets `proxy.auth_secret`, pass it as `proxy: .init(secret:)`. Other headers a proxy wants, like
+an access service token, go in `headers:`. With `tokenTransport: .cookie` the token goes in Frigate's session cookie,
+which Frigate refreshes before it expires, so a saved token keeps working. `requestHeaders()` gives players the same
+headers. More in the [proxies and sessions guide](https://swiftpackageindex.com/happyx94/frigate-client-swift/documentation/frigatekit/proxiesandsessions).
 
 ## What's covered
 

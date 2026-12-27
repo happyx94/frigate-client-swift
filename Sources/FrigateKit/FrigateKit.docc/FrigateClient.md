@@ -4,8 +4,10 @@
 
 ### Creating a client
 
-- ``init(_:auth:session:timeout:cookieName:userAgent:)``
+- ``init(_:auth:session:timeout:cookieName:userAgent:tokenTransport:proxy:headers:)``
 - ``Auth``
+- ``TokenTransport``
+- ``ProxyAuth``
 - ``baseURL``
 - ``token``
 - ``login(user:password:)``
@@ -65,3 +67,4 @@
 - ``requestWithResponse(_:_:query:json:)``
 - ``getJSON(_:query:as:)``
 - ``url(_:query:)``
+- ``requestHeaders()``

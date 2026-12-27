@@ -1,8 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-26)
 
-- DocC catalog with a getting started article and grouped API pages, for the hosted docs on Swift Package Index.
+Added:
+
+- `proxy:` takes a `ProxyAuth` with Frigate's proxy secret (`X-Proxy-Secret`, for `proxy.auth_secret`) and optional
+  user and role headers.
+- `headers:` adds extra headers to every request, the login included, for a proxy in front of Frigate.
+- `tokenTransport: .cookie` sends the token in Frigate's session cookie. Frigate refreshes it near expiry and the
+  client keeps the new one, so a `.token` session sent as a cookie keeps going while it's used. It also frees
+  `Authorization` for a proxy's basic auth, and a proxy's own `Cookie` from `headers:` goes along with it.
+- `requestHeaders()` returns the headers a player needs for URLs from `url`, `clipURL` and friends.
+- DocC catalog with a getting started article, a proxies and sessions guide and grouped API pages, for the hosted
+  docs on Swift Package Index.
+
+Changed:
+
+- Same-origin redirects now carry every header of the previous request except `Content-Type`, `Content-Length`,
+  `Host` and `Transfer-Encoding`, not just `Authorization`, `Proxy-Authorization` and `Cookie`.
 
 ## 0.2.0 (2026-12-26)
 

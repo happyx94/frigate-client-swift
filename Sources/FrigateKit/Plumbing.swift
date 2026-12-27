@@ -16,9 +16,9 @@ import Foundation
 /// let session = URLSession(configuration: config, delegate: SameOriginRedirects(), delegateQueue: nil)
 /// ```
 public final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    /// Headers copied to the next request on a same-origin redirect. Apple's `URLSession` drops `Authorization` on
-    /// every redirect.
-    static let carried = ["Authorization", "Proxy-Authorization", "Cookie"]
+    /// Headers not copied to the next request on a same-origin redirect. Every other header the previous request had
+    /// is carried over when the new one lacks it, since Apple's `URLSession` drops `Authorization` on every redirect.
+    static let notCarried: Set<String> = ["content-type", "content-length", "host", "transfer-encoding"]
 
     public override init() {}
 
@@ -34,8 +34,9 @@ public final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Sendab
         guard let original, let target = request.url, Origin(original) == Origin(target), Origin(original).isValid
         else { return nil }
         var next = request
-        for name in Self.carried where next.value(forHTTPHeaderField: name) == nil {
-            if let value = previous?.value(forHTTPHeaderField: name) { next.setValue(value, forHTTPHeaderField: name) }
+        for (name, value) in previous?.allHTTPHeaderFields ?? [:]
+        where !Self.notCarried.contains(name.lowercased()) && next.value(forHTTPHeaderField: name) == nil {
+            next.setValue(value, forHTTPHeaderField: name)
         }
         return next
     }

@@ -394,13 +394,153 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.first?.path, "/nvr/api/version")
     }
 
+    func testProxyAndExtraHeaders() async throws {
+        StubProtocol.reset { r in
+            r.path == "/api/login" ? .init(200, headers: ["Set-Cookie": "frigate_token=n.e.w; Path=/"]) : .init(200, "1")
+        }
+        let proxy = FrigateClient.ProxyAuth(
+            secret: "hunter22", user: .init("Remote-User", "bot"), role: .init("Remote-Groups", "admin|viewer"))
+        let c = try FrigateClient(
+            "http://frigate.test", auth: .login(user: "u", password: "p"), session: StubProtocol.session(),
+            proxy: proxy, headers: ["CF-Access-Client-Id": "id.access", "X-Extra": "1"])
+        try await c.login(user: "u", password: "p")
+        _ = try await c.version()
+        XCTAssertEqual(StubProtocol.requests.count, 2)
+        for r in StubProtocol.requests {
+            XCTAssertEqual(r.header("X-Proxy-Secret"), "hunter22", r.path)
+            XCTAssertEqual(r.header("Remote-User"), "bot", r.path)
+            XCTAssertEqual(r.header("Remote-Groups"), "admin|viewer", r.path)
+            XCTAssertEqual(r.header("CF-Access-Client-Id"), "id.access", r.path)
+            XCTAssertEqual(r.header("X-Extra"), "1", r.path)
+        }
+        XCTAssertEqual(StubProtocol.requests.last?.header("Authorization"), "Bearer n.e.w")
+        for text in [c.description, "\(proxy)", String(reflecting: proxy)] {
+            XCTAssertFalse(text.contains("hunter22"), text)
+        }
+        XCTAssertEqual(c.requestHeaders()["X-Proxy-Secret"], "hunter22")
+        XCTAssertEqual(c.requestHeaders()["Authorization"], "Bearer n.e.w")
+
+        func make(
+            _ auth: FrigateClient.Auth = .none, _ transport: FrigateClient.TokenTransport = .bearer,
+            proxy: FrigateClient.ProxyAuth? = nil, headers: [String: String] = [:]
+        ) throws -> FrigateClient {
+            try FrigateClient("http://h", auth: auth, tokenTransport: transport, proxy: proxy, headers: headers)
+        }
+        // The client's own headers can't be replaced.
+        for name in ["user-agent", "Host", "Content-Type", "content-length"] {
+            XCTAssertThrowsError(try make(headers: [name: "x"]), name)
+        }
+        XCTAssertThrowsError(try make(.token("a.b.c"), headers: ["Authorization": "Basic eA=="]))
+        XCTAssertThrowsError(try make(.basic(user: "u", password: "p"), headers: ["authorization": "x"]))
+        XCTAssertThrowsError(try make(.token("a.b.c"), .cookie, headers: ["Cookie": "x=1; frigate_token=a.b.c"]))
+        XCTAssertNoThrow(try make(.token("a.b.c"), .cookie, headers: ["Cookie": "CF_Authorization=x"]))
+        XCTAssertNoThrow(try make(.token("a.b.c"), .cookie, headers: ["Authorization": "Basic eA=="]))
+        XCTAssertThrowsError(try make(headers: ["Connection": "close"]))
+        XCTAssertThrowsError(try make(proxy: .init(secret: "")))
+        XCTAssertNoThrow(try make(.token("a.b.c"), headers: ["Cookie": "CF_Authorization=x"]))
+        XCTAssertNoThrow(try make(headers: ["Authorization": "Basic eA=="]))
+        // Bad names, bad values, and the same header twice. Errors don't repeat the value.
+        XCTAssertThrowsError(try make(headers: ["X-A": "1", "x-a": "2"]))
+        XCTAssertThrowsError(try make(proxy: .init(secret: "s"), headers: ["x-proxy-secret": "t"]))
+        XCTAssertThrowsError(try make(headers: ["Bad Name": "1"]))
+        XCTAssertThrowsError(try make(headers: ["": "1"]))
+        XCTAssertThrowsError(try make(proxy: .init(user: .init("Remote User", "bot"))))
+        XCTAssertThrowsError(try make(proxy: .init(secret: "hunter22\r\nX: y"))) {
+            XCTAssertFalse("\($0)".contains("hunter22"), "\($0)")
+        }
+    }
+
+    func testCookieTransportAndRefresh() async throws {
+        let issued = Locked(0)
+        StubProtocol.reset { r in
+            if r.path == "/api/login" { return .init(200, headers: ["Set-Cookie": "frigate_token=log.in.jwt; Path=/"]) }
+            guard r.header("Authorization") == nil else { return .init(400) }
+            switch r.header("Cookie") {
+            case "frigate_token=old.jwt.value":
+                // Frigate refreshes a cookie session near its end.
+                let n = issued.withLock { n -> Int in
+                    n += 1
+                    return n
+                }
+                return .init(200, "1", headers: ["Set-Cookie": "frigate_token=fresh.jwt.v\(n); Path=/; HttpOnly"])
+            case "frigate_token=fresh.jwt.v1":
+                // A proxy's own cookie with a JWT in it must be ignored.
+                return .init(200, "2", headers: ["Set-Cookie": "proxy_session=x.y.z; Path=/"])
+            case "frigate_token=log.in.jwt":
+                return .init(200, "3")
+            default:
+                return .init(401, headers: ["Set-Cookie": "frigate_token=bad.not.used; Path=/"])
+            }
+        }
+        let c = try FrigateClient(
+            "http://frigate.test", auth: .token("old.jwt.value"), session: StubProtocol.session(), tokenTransport: .cookie)
+        let v1 = try await c.version()
+        XCTAssertEqual(v1, "1")
+        XCTAssertEqual(c.token, "fresh.jwt.v1")
+        let v2 = try await c.version()
+        XCTAssertEqual(v2, "2")
+        XCTAssertEqual(c.token, "fresh.jwt.v1")
+        XCTAssertEqual(c.requestHeaders()["Cookie"], "frigate_token=fresh.jwt.v1")
+        XCTAssertNil(c.requestHeaders()["Authorization"])
+
+        // A 401 never hands over a token, and login auth logs in and keeps using the cookie.
+        let l = try FrigateClient(
+            "http://frigate.test", auth: .login(user: "u", password: "p", token: "expired.jwt.value"),
+            session: StubProtocol.session(), tokenTransport: .cookie)
+        let v3 = try await l.version()
+        XCTAssertEqual(v3, "3")
+        XCTAssertEqual(l.token, "log.in.jwt")
+
+        // A refresh for a token that's no longer current doesn't replace the newer one.
+        let response = HTTPURLResponse(
+            url: URL(string: "http://frigate.test/api/version")!, statusCode: 200, httpVersion: nil,
+            headerFields: ["Set-Cookie": "frigate_token=stale.refresh.jwt; Path=/"])!
+        l.adoptRefreshedToken(response, sent: "expired.jwt.value")
+        XCTAssertEqual(l.token, "log.in.jwt")
+        l.adoptRefreshedToken(response, sent: "log.in.jwt")
+        XCTAssertEqual(l.token, "stale.refresh.jwt")
+
+        // A proxy cookie goes ahead of Frigate's, stored cookies are kept out, and a refresh is found among
+        // several Set-Cookie headers, one of them with an Expires date that has a comma in it.
+        StubProtocol.reset { r in
+            .init(200, "4", headers: [
+                "Set-Cookie":
+                    "CF_Authorization=p.r.x; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Path=/, frigate_token=multi.set.cookie; Path=/; HttpOnly"
+            ])
+        }
+        let p = try FrigateClient(
+            "http://frigate.test", auth: .token("old.jwt.value"), session: StubProtocol.session(), tokenTransport: .cookie,
+            headers: ["Cookie": "CF_Authorization=p.r.x"])
+        let v4 = try await p.version()
+        XCTAssertEqual(v4, "4")
+        XCTAssertEqual(StubProtocol.requests.last?.header("Cookie"), "CF_Authorization=p.r.x; frigate_token=old.jwt.value")
+        XCTAssertEqual(p.token, "multi.set.cookie")
+        XCTAssertFalse(p.makeRequest("GET", p.baseURL, token: "t", body: nil).httpShouldHandleCookies)
+
+        // Bearer clients ignore Set-Cookie on normal calls.
+        let b = try stubClient(.token("old.jwt.value"))
+        StubProtocol.reset { _ in .init(200, "1", headers: ["Set-Cookie": "frigate_token=fresh.jwt.x; Path=/"]) }
+        _ = try await b.version()
+        XCTAssertEqual(b.token, "old.jwt.value")
+
+        // Tokens and cookie names a Cookie header can't carry.
+        XCTAssertThrowsError(try FrigateClient("http://h", auth: .token("a;b"), tokenTransport: .cookie))
+        XCTAssertThrowsError(try FrigateClient("http://h", auth: .token("a b"), tokenTransport: .cookie))
+        XCTAssertThrowsError(try FrigateClient("http://h", cookieName: "my jwt", tokenTransport: .cookie))
+        XCTAssertNoThrow(try FrigateClient("http://h", auth: .token("a;b")))
+    }
+
     func testRedirectPolicy() throws {
         let d = SameOriginRedirects()
         let original = URL(string: "http://h:5000/api/stats")!
         var previous = URLRequest(url: original)
         previous.setValue("Bearer t", forHTTPHeaderField: "Authorization")
+        previous.setValue("s3cret", forHTTPHeaderField: "X-Proxy-Secret")
+        previous.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let same = d.follow(URLRequest(url: URL(string: "http://h:5000/api/v2")!), original: original, previous: previous)
         XCTAssertEqual(same?.value(forHTTPHeaderField: "Authorization"), "Bearer t")
+        XCTAssertEqual(same?.value(forHTTPHeaderField: "X-Proxy-Secret"), "s3cret")
+        XCTAssertNil(same?.value(forHTTPHeaderField: "Content-Type"))
         for target in ["http://other:5000/api/stats", "http://h:5001/api/stats", "https://h:5000/api/stats"] {
             XCTAssertNil(d.follow(URLRequest(url: URL(string: target)!), original: original, previous: previous), target)
         }

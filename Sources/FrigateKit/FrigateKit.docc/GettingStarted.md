@@ -7,7 +7,7 @@ Connect to a Frigate server, list events and fetch their media.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.2.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.0"),
 ```
 
 Then add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target.
@@ -35,7 +35,8 @@ let saved = frigate.token
 ```
 
 Behind a reverse proxy with basic auth, use ``FrigateClient/Auth/basic(user:password:)``. A token you already have
-goes in ``FrigateClient/Auth/token(_:)``.
+goes in ``FrigateClient/Auth/token(_:)``. For Frigate's proxy auth, extra proxy headers and sessions that refresh
+themselves, see <doc:ProxiesAndSessions>.
 
 ### List events
 

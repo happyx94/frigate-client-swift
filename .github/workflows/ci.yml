@@ -53,7 +53,8 @@ jobs:
         run: |
           if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
           for t in testDownloadToFile testCrossOriginRedirectIsNotFollowed testSameOriginRedirectKeepsToken \
-                   testLoginOn401SharedBetweenTasks testCancellation; do
+                   testLoginOn401SharedBetweenTasks testCancellation testProxyAndExtraHeaders \
+                   testCookieTransportAndRefresh; do
             grep -qE "Test Case '.*$t.*' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
 
@@ -84,6 +85,9 @@ jobs:
         run: |
           pw=$(openssl rand -hex 16)
           echo "::add-mask::$pw"
+          secret=$(openssl rand -hex 16)
+          echo "::add-mask::$secret"
+          echo "FRIGATE_PROXY_SECRET=$secret" >> "$GITHUB_ENV"
           echo "FRIGATE_PASSWORD=$pw" >> "$GITHUB_ENV"
           mkdir -p /tmp/frigate/config /tmp/frigate/media
           cp integration/config.yml /tmp/frigate/config/config.yml
@@ -91,6 +95,7 @@ jobs:
             -p 5000:5000 -p 8971:8971 \
             -v /tmp/frigate/config:/config -v /tmp/frigate/media:/media/frigate \
             -v /tmp/frigate/tls:/etc/letsencrypt/live/frigate:ro \
+            -e FRIGATE_PROXY_SECRET="$secret" \
             "$FRIGATE_IMAGE"
           ready=
           for i in $(seq 1 90); do
@@ -111,14 +116,14 @@ jobs:
         run: |
           docker run --rm --network host -v "$PWD:/src" -v /tmp/frigate/ca:/ca:ro -w /src \
             -e FRIGATE_URL=http://127.0.0.1:5000 -e FRIGATE_AUTH_URL=https://127.0.0.1:8971 \
-            -e FRIGATE_USER -e FRIGATE_PASSWORD -e FRIGATE_REQUIRED=1 \
+            -e FRIGATE_USER -e FRIGATE_PASSWORD -e FRIGATE_PROXY_SECRET -e FRIGATE_REQUIRED=1 \
             swift:6.0 bash -c '
               cp /ca/ca.pem /usr/local/share/ca-certificates/frigate-ci.crt && update-ca-certificates > /dev/null
               swift test --filter IntegrationTests 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0'
       - name: Check every integration test passed
         run: |
           if grep -E "Test Case .* skipped" test.log; then echo "tests were skipped"; exit 1; fi
-          for t in testSystemEndpoints testManualEventLifecycle testRecordings testAuthPort; do
+          for t in testSystemEndpoints testManualEventLifecycle testRecordings testAuthPort testProxySecretAndCookieSession; do
             grep -q "IntegrationTests.$t' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
       - name: Frigate logs
