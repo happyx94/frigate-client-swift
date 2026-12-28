@@ -476,7 +476,7 @@ public struct ReviewMessage: Sendable, Equatable, Decodable {
 
 /// A `frigate/tracked_object_update` message. Which fields are set depends on ``type``.
 public struct TrackedObjectUpdate: Sendable, Equatable, Decodable {
-    /// ``TrackedObjectUpdateType/description``, ``TrackedObjectUpdateType/face``, ``TrackedObjectUpdateType/lpr`` or ``TrackedObjectUpdateType/classification``.
+    /// ``TrackedObjectUpdateType/description-type.property``, ``TrackedObjectUpdateType/face``, ``TrackedObjectUpdateType/lpr`` or ``TrackedObjectUpdateType/classification``.
     public var type: TrackedObjectUpdateType
     /// Event ID of the tracked object.
     public var id: String

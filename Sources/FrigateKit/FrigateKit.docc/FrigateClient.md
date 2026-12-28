@@ -4,7 +4,7 @@
 
 ### Creating a client
 
-- ``init(_:auth:session:timeout:cookieName:userAgent:tokenTransport:proxy:headers:)``
+- ``init(_:auth:session:timeout:cookieName:userAgent:tokenTransport:proxy:headers:maxResponseSize:)``
 - ``Auth``
 - ``TokenTransport``
 - ``ProxyAuth``
