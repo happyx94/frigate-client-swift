@@ -134,7 +134,10 @@ public struct ExportTimedOut: Error, Sendable, Equatable, CustomStringConvertibl
         self.timeout = timeout
     }
 
-    public var description: String { "frigate: export \(id) was not done after \(Timestamp(timeout)) s" }
+    public var description: String {
+        let secs = timeout == timeout.rounded() && abs(timeout) < 1e15 ? String(Int64(timeout)) : String(timeout)
+        return "frigate: export \(id) was not done after \(secs) s"
+    }
 
     public var errorDescription: String? { description }
 }
@@ -146,6 +149,12 @@ extension FrigateClient {
     /// A time after the Unix epoch and before the year 10000.
     static func inRange(_ t: Timestamp) -> Bool {
         t.seconds.isFinite && t.seconds > 0 && t.seconds < year10000
+    }
+
+    /// A 404 that Frigate sent with its own message, as opposed to the framework's bare one for a missing route.
+    static func frigateNotFound(_ e: FrigateError) -> Bool {
+        guard case .api(404, let message?, _) = e else { return false }
+        return !message.isEmpty && message != "Not Found"
     }
 
     /// Whether a version such as `0.15.2-abc` is older than `major.minor`. False when it doesn't parse.
@@ -219,8 +228,9 @@ extension FrigateClient {
     /// Polls every `interval` seconds until the export is done and returns it.
     ///
     /// Throws ``ExportTimedOut`` after `timeout` seconds when one is given, and `CancellationError` when the task is
-    /// cancelled. On Frigate 0.18 a failed or cancelled job throws ``ExportFailed``; older servers drop a failed
-    /// export, so the wait runs until the timeout or the task is cancelled.
+    /// cancelled. On Frigate 0.18 a failed or cancelled job throws ``ExportFailed``, and an ID with neither an export
+    /// nor a job throws the 404. Older servers drop a failed export, so the wait runs until the timeout or the task
+    /// is cancelled. The timeout is checked between polls; each request has the client's own timeout.
     public func waitForExport(_ id: String, interval: TimeInterval = 1, timeout: TimeInterval? = nil) async throws
         -> Export
     {
@@ -229,18 +239,11 @@ extension FrigateClient {
         while true {
             try Task.checkCancellation()
             do {
-                let e = try await export(id)
-                if !e.inProgress { return e }
-            } catch let err as FrigateError where err.isNotFound {
-                // A queued export has no row yet. Frigate 0.18 can say whether the job is still coming.
-                var job: ExportJob?
-                do {
-                    job = try await exportJob(id)
-                } catch let jerr as FrigateError where jerr.isNotFound {}
-                if let job, job.status == "failed" || job.status == "cancelled" {
-                    throw ExportFailed(id: id, status: job.status, message: job.errorMessage)
-                }
-                if job?.status == "success" { throw err }  // finished, then deleted
+                if let e = try await pollExport(id) { return e }
+            } catch {
+                // Cancelled mid-request, URLSession throws its own error; report the cancellation.
+                if Task.isCancelled { throw CancellationError() }
+                throw error
             }
             var wait = step
             if let deadline {
@@ -252,6 +255,29 @@ extension FrigateClient {
         }
     }
 
+    /// One poll: the export once it's done, nil while it isn't.
+    private func pollExport(_ id: String) async throws -> Export? {
+        do {
+            let e = try await export(id)
+            return e.inProgress ? nil : e
+        } catch let err as FrigateError where err.isNotFound {
+            // A queued export has no row yet. Frigate 0.18 can say whether the job is still coming.
+            let job: ExportJob
+            do {
+                job = try await exportJob(id)
+            } catch let jerr as FrigateError where jerr.isNotFound {
+                // 0.18 knows neither the export nor a job: a wrong ID, or a job that ended a while ago.
+                if Self.frigateNotFound(jerr) { throw err }
+                return nil
+            }
+            if job.status == "failed" || job.status == "cancelled" {
+                throw ExportFailed(id: id, status: job.status, message: job.errorMessage)
+            }
+            if job.status == "success" { throw err }  // finished, then deleted
+            return nil
+        }
+    }
+
     /// Changes an export's friendly name. Needs an admin. Frigate 0.15 and older take the name in the path, which
     /// this handles by checking the server version first.
     public func renameExport(_ id: String, to name: String) async throws {
@@ -259,6 +285,9 @@ extension FrigateClient {
         let path = "/export/\(try Escape.segment(id))"
         let old = (try? await version()).map { Self.versionBefore($0, 0, 16) } ?? false
         if old {
+            guard !name.contains("/") else {
+                throw FrigateError.invalidArgument("this Frigate version can't take a / in an export name")
+            }
             try await action("PATCH", path + "/" + Escape.segment(name))
         } else {
             try await action("PATCH", path + "/rename", body: .object(["name": .string(name)]))

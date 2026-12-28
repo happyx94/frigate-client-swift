@@ -205,7 +205,9 @@ final class IntegrationTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: dir) }
             let dest = dir.appendingPathComponent("export.mp4")
             try await viewer.downloadExport(e, to: dest)
-            let head = try FileHandle(forReadingFrom: dest).readData(ofLength: 1024)
+            let handle = try FileHandle(forReadingFrom: dest)
+            defer { try? handle.close() }
+            let head = handle.readData(ofLength: 1024)
             XCTAssertEqual(head.count, 1024)
             XCTAssertEqual(String(decoding: head[4..<8], as: UTF8.self), "ftyp")
 

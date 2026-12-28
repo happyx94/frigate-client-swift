@@ -161,6 +161,18 @@ final class ExportTests: XCTestCase {
         }
     }
 
+    func testWaitEndsWhenNeitherExportNorJobExists() async throws {
+        StubProtocol.reset { r in
+            r.path.hasPrefix("/api/jobs/") ? .init(404, #"{"success":false,"message":"Job not found"}"#) : Self.missing
+        }
+        await assertThrows(try await stubClient().waitForExport("cam_gone", interval: 0.01)) {
+            XCTAssertTrue($0.isNotFound)
+            XCTAssertTrue($0.description.contains("Export not found"), $0.description)
+        }
+        XCTAssertEqual(ExportTimedOut(id: "x", timeout: 5).description, "frigate: export x was not done after 5 s")
+        XCTAssertEqual(ExportTimedOut(id: "x", timeout: 0.5).description, "frigate: export x was not done after 0.5 s")
+    }
+
     func testWaitTimesOutAndCancels() async throws {
         StubProtocol.reset { r in
             // Older servers have no jobs API: a missing export keeps the wait going.
@@ -199,6 +211,8 @@ final class ExportTests: XCTestCase {
         version.withLock { $0 = "0.15.2-abc" }
         try await c.renameExport("cam_1", to: "New name")
         XCTAssertEqual(StubProtocol.requests[3].path, "/api/export/cam_1/New%20name")
+        await assertThrows(try await c.renameExport("cam_1", to: "a/b"))
+        XCTAssertEqual(StubProtocol.requests.count, 5)
         await assertThrows(try await c.renameExport("cam_1", to: ""))
         XCTAssertTrue(FrigateClient.versionBefore("v0.15.0", 0, 16))
         XCTAssertFalse(FrigateClient.versionBefore("1.0.0", 0, 16))

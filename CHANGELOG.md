@@ -9,7 +9,8 @@ Added:
   without the response cap. Export reads send `X-Cache-Bypass: 1` so Frigate's 5 second API cache doesn't hide a
   change made a moment ago.
 - `waitForExport(_:interval:timeout:)` polls until an export is done. It throws `ExportTimedOut` after the timeout,
-  `CancellationError` when its task is cancelled, and `ExportFailed` when Frigate 0.18 reports the job failed.
+  `CancellationError` when its task is cancelled, and `ExportFailed` when Frigate 0.18 reports the job failed. On 0.18
+  an ID with neither an export nor a job throws the 404.
 - `ExportOptions` with a name, preview footage and timelapse. Timelapse uses the custom export endpoint on 0.18 and
   falls back to `timelapse_25x` on older servers. Rename and delete also handle the older routes.
 
