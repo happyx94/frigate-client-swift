@@ -6,6 +6,7 @@ Usage: test_server.py PORT_A PORT_B
 Both ports answer /api/echo with the Authorization header they got and count the hits on /api/hits.
 On port A:
   /api/same          302 to /api/echo
+  /sub/api/rel       302 to the relative "echo", which is /sub/api/echo (a server behind a path prefix)
   /api/cross         307 to port B (another origin)
   /api/file/<n>.bin  n bytes, needs "Bearer t.o.k"
   /exports/<n>.mp4   n bytes, needs "Bearer t.o.k"
@@ -43,6 +44,10 @@ class Handler(BaseHTTPRequestHandler):
                 hits[port] += 1
             body = {"auth": self.headers.get("Authorization"), "port": port}
             return self.send(200, json.dumps(body).encode())
+        if port == PORT_A and path == "/sub/api/rel":
+            return self.redirect(302, "echo")
+        if port == PORT_A and path == "/sub/api/echo":
+            return self.send(200, json.dumps({"auth": self.headers.get("Authorization"), "path": path}).encode())
         if port == PORT_A and path == "/api/same":
             return self.redirect(302, "/api/echo")
         if port == PORT_A and path == "/api/cross":

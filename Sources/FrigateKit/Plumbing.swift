@@ -55,7 +55,19 @@ public final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, URLSes
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
+        var request = request
+        if let fixed = Self.resolvedRedirectURL(response), fixed != request.url { request.url = fixed }
         completionHandler(follow(request, original: task.originalRequest?.url ?? response.url, previous: task.currentRequest))
+    }
+
+    /// The target of a relative `Location`, resolved against the URL that sent the redirect as RFC 3986 says.
+    /// swift-corelibs-foundation (Linux, Android) resolves it against the server root instead, which breaks a
+    /// server behind a path prefix. Nil for a missing or absolute `Location`, which every platform gets right.
+    static func resolvedRedirectURL(_ response: HTTPURLResponse) -> URL? {
+        guard let location = response.value(forHTTPHeaderField: "Location"), !location.isEmpty, let base = response.url,
+            let reference = URL(string: location), reference.scheme == nil
+        else { return nil }
+        return URL(string: location, relativeTo: base)?.absoluteURL
     }
 
     /// The request to send next, or nil to stop at the redirect.

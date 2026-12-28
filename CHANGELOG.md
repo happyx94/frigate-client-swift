@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1 (2026-12-28)
+
+- Redirects with a relative `Location` now resolve against the URL that sent them. On Linux and Android,
+  Foundation resolved them against the server root, so a server behind a path prefix (say `/frigate`) that answered
+  `Location: next` sent the client to `/next` instead of `/frigate/.../next`. Absolute locations are left to the system.
+  Apple platforms already did this right.
+- New live server test for a relative redirect behind a prefix.
+
 ## 0.7.0 (2026-12-28)
 
 Added (Frigate 0.18):

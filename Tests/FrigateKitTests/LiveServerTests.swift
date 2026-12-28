@@ -26,6 +26,15 @@ final class LiveServerTests: XCTestCase {
         XCTAssertEqual(echo["auth"]?.stringValue, "Bearer t.o.k")
     }
 
+    func testRelativeRedirectBehindPathPrefix() async throws {
+        // A relative Location resolves against the request URL, not the server root (Linux and Android used to
+        // send this to /echo).
+        let c = try FrigateClient(try server() + "/sub", auth: .token("t.o.k"))
+        let echo = try await c.getJSON("/rel", as: JSONValue.self)
+        XCTAssertEqual(echo["path"]?.stringValue, "/sub/api/echo")
+        XCTAssertEqual(echo["auth"]?.stringValue, "Bearer t.o.k")
+    }
+
     func testCrossOriginRedirectIsNotFollowed() async throws {
         let base = try server()
         let c = try FrigateClient(base, auth: .token("t.o.k"))
