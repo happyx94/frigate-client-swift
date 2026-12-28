@@ -283,6 +283,21 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests[5].path, "/api/cam/start/10/end/20.5/clip.mp4")
     }
 
+    func testRecordingsSummarySortedAcrossDST() async throws {
+        StubProtocol.reset { _ in
+            .init(200, #"""
+            [{"events":0,"day":"2026-11-01","hours":[{"hour":"01","duration":10},{"hour":"00","duration":10},
+            {"hour":"03","duration":10},{"hour":"02","duration":10},{"hour":"01","duration":20}]},
+            {"events":0,"day":"2026-10-31","hours":[{"hour":"23","duration":10}]},
+            {"events":0,"day":"2026-11-02","hours":[{"hour":"05","duration":10}]}]
+            """#)
+        }
+        let days = try await stubClient().recordingsSummary(camera: "cam")
+        let got = days.flatMap { [$0.day] + $0.hours.map(\.hour) }
+        XCTAssertEqual(got, ["2026-11-02", "05", "2026-11-01", "03", "02", "01", "01", "00", "2026-10-31", "23"])
+        XCTAssertEqual(days[1].hours[2].duration, 20)
+    }
+
     func testRecordingHeatmap() async throws {
         StubProtocol.reset { _ in
             .init(200, #"[{"id":"a","start_time":1,"end_time":2,"motion_heatmap":null},{"id":"b","start_time":2,"end_time":3,"motion_heatmap":{"3":7}}]"#)

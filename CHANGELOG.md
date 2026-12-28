@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 (2026-12-27)
+
+Fixed:
+
+- `recordingsSummary` sorts days and hours newest first. Frigate builds the summary one UTC offset at a time, so
+  across a DST change it sent the older days first and split the day of the change. The
+  hour repeated when clocks go back lists the later one first.
+
+CI:
+
+- The real-Frigate test checks gaps exactly instead of allowing up to half the span missing.
+
 ## 0.4.0 (2026-12-27)
 
 Added:

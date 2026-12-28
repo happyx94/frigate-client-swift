@@ -137,12 +137,20 @@ final class IntegrationTests: XCTestCase {
         let other = try await c.recordingDays(cameras: ["no_such_cam"])
         XCTAssertTrue(other.isEmpty)
 
-        // The 1970 hour is one gap; the span of the segments themselves is mostly covered.
+        // The 1970 hour is one gap. Frigate counts a step as recorded when any segment overlaps it, so the recorded
+        // span in one step, and the inside of a segment at 1 s steps, have no gaps.
         let gaps = try await c.recordingGaps(cameras: ["test_cam"], after: Timestamp(1000), before: Timestamp(4600))
         XCTAssertEqual(gaps, [RecordingGap(startTime: Timestamp(1000), endTime: Timestamp(4600))])
-        let covered = try await c.recordingGaps(after: first.startTime, before: last.endTime, scale: 5)
-        let missing = covered.reduce(0.0) { $0 + $1.endTime.seconds - $1.startTime.seconds }
-        XCTAssertLessThanOrEqual(missing, (last.endTime.seconds - first.startTime.seconds) / 2, "\(covered)")
+        let span = last.endTime.seconds - first.startTime.seconds + 2
+        let covered = try await c.recordingGaps(
+            cameras: ["test_cam"], after: first.startTime, before: last.endTime, scale: span)
+        XCTAssertEqual(covered, [])
+        for r in [first, last] where r.endTime.seconds - r.startTime.seconds > 2 {
+            let inside = try await c.recordingGaps(
+                cameras: ["test_cam"], after: Timestamp(r.startTime.seconds + 0.5),
+                before: Timestamp(r.endTime.seconds - 0.5), scale: 1)
+            XCTAssertEqual(inside, [], "\(r.startTime.seconds)-\(r.endTime.seconds)")
+        }
 
         let clip = try await c.recordingClip(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime)
         XCTAssertGreaterThan(clip.count, 1000)
@@ -162,7 +170,7 @@ final class IntegrationTests: XCTestCase {
             try c.recordingClipURL(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime), to: dest)
         let size = try FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int ?? 0
         XCTAssertGreaterThan(size, 1000)
-        print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes, \(covered.count) gap(s)")
+        print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes")
     }
 
     func testAuthPort() async throws {

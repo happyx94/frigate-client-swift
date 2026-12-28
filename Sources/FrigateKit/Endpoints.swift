@@ -126,11 +126,30 @@ extension FrigateClient {
             query: [("after", after.description), ("before", before.description)], as: [Recording]?.self) ?? []
     }
 
-    /// Recordings per day and hour for a camera. `timeZone` is an IANA name such as `America/Chicago`; default UTC.
+    /// Recordings per day and hour for a camera, days and hours newest first. `timeZone` is an IANA name such as
+    /// `America/Chicago`; default UTC.
+    ///
+    /// Frigate builds the list one UTC offset at a time, so across a DST change it sends the older days first and
+    /// splits the day of the change; this sorts them. The hour repeated when clocks go back shows up twice, the later
+    /// one first.
     public func recordingsSummary(camera: String, timeZone: String? = nil) async throws -> [RecordingDay] {
-        try await getJSON(
+        var days = try await getJSON(
             "/\(Escape.segment(camera))/recordings/summary", query: [("timezone", timeZone ?? "utc")],
             as: [RecordingDay]?.self) ?? []
+        days = Self.newestFirst(days, by: \.day)
+        for i in days.indices {
+            // Reversed first so the repeated hour lists the later one first.
+            days[i].hours = Self.newestFirst(days[i].hours.reversed(), by: \.hour)
+        }
+        return days
+    }
+
+    /// Sorts by `key` descending, keeping the order of equal keys.
+    private static func newestFirst<T>(_ items: [T], by key: (T) -> String) -> [T] {
+        items.enumerated().sorted { a, b in
+            let (ka, kb) = (key(a.element), key(b.element))
+            return ka != kb ? ka > kb : a.offset < b.offset
+        }.map(\.element)
     }
 
     /// Days (`YYYY-MM-DD`) that have recordings on any of `cameras`, sorted. Empty means all cameras.
