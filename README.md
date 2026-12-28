@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.5.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.6.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -57,6 +57,25 @@ If the Frigate config sets `proxy.auth_secret`, pass it as `proxy: .init(secret:
 an access service token, go in `headers:`. With `tokenTransport: .cookie` the token goes in Frigate's session cookie,
 which Frigate refreshes before it expires, so a saved token keeps working. `requestHeaders()` gives players the same
 headers. More in the [proxies and sessions guide](https://swiftpackageindex.com/happyx94/frigate-client-swift/documentation/frigatekit/proxiesandsessions).
+
+## MQTT and websocket
+
+`FrigateMessages.decodeMQTT` turns a Frigate MQTT message into a typed value. It works with any MQTT client:
+
+```swift
+switch try FrigateMessages.decodeMQTT(prefix: "frigate", topic: topic, payload: payload) {
+case .review(let r) where r.becameAlert:
+    notify(r.after.camera, r.after.data.objects)
+case .event(let e):
+    for zone in e.zonesEntered { print("\(e.after.label) entered \(zone)") }
+default:
+    break
+}
+```
+
+Topics without a decoder, like counts and ON/OFF states, throw `FrigateMessageError.unhandledTopic` with the raw
+payload. Handled topics: `events`, `reviews`, `tracked_object_update`, `triggers` and `available`. For Frigate's
+websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for example from `URLSessionWebSocketTask`.
 
 ## What's covered
 
@@ -121,7 +140,7 @@ exports, media, system info and login or proxy auth. They differ in what else th
 | --- | --- | --- | --- | --- |
 | Go | [frigate-client-go](https://github.com/happyx94/frigate-client-go) | [pkg.go.dev](https://pkg.go.dev/github.com/happyx94/frigate-client-go) | Yes | Standard library only, Go 1.22+ |
 | TypeScript / JavaScript | [frigate-client-js](https://github.com/happyx94/frigate-client-js) | [npm: `frigate-client`](https://www.npmjs.com/package/frigate-client) | Yes | No dependencies, Node 20+, Deno, Bun, browsers |
-| Rust | [frigate-client-rs](https://github.com/happyx94/frigate-client-rs) | [crates.io: `frigate-client`](https://crates.io/crates/frigate-client) | No | tokio and reqwest, MSRV 1.85 |
+| Rust | [frigate-client-rs](https://github.com/happyx94/frigate-client-rs) | [crates.io: `frigate-client`](https://crates.io/crates/frigate-client) | Yes | tokio and reqwest, MSRV 1.85 |
 
 ## License
 

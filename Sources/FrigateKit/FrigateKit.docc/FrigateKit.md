@@ -5,8 +5,8 @@ A Swift client for the Frigate NVR HTTP API.
 ## Overview
 
 FrigateKit wraps the parts of the [Frigate](https://frigate.video) API that apps use most: events, review items,
-recordings, snapshots, clips and stats. It has no dependencies, builds in Swift 6 language mode and runs on Apple
-platforms and Linux. It also builds for Android.
+recordings, snapshots, clips and stats. It also decodes what Frigate publishes on MQTT and its websocket. It has no
+dependencies, builds in Swift 6 language mode and runs on Apple platforms and Linux. It also builds for Android.
 
 ```swift
 import FrigateKit
@@ -68,6 +68,23 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``DetectorStats``
 - ``ServiceStats``
 - ``StorageStats``
+
+### MQTT and websocket
+
+- ``FrigateMessages``
+- ``FrigateMessage``
+- ``FrigateWebSocketFrame``
+- ``FrigateMessageError``
+- ``EventMessage``
+- ``TrackedObject``
+- ``TrackedObjectSnapshot``
+- ``ReviewMessage``
+- ``TrackedObjectUpdate``
+- ``TriggerMessage``
+- ``FrigateMessageType``
+- ``TrackedObjectUpdateType``
+- ``FrigateAvailability``
+- ``ScoredName``
 
 ### Values and errors
 

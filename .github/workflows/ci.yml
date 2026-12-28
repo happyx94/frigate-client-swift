@@ -194,6 +194,14 @@ jobs:
           for t in testSystemEndpoints testManualEventLifecycle testRecordings testExports testAuthPort testProxySecretAndCookieSession; do
             grep -q "IntegrationTests.$t' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
+      - name: Record websocket frames
+        run: python3 integration/ws_capture.py http://127.0.0.1:5000 /tmp/frigate/ws.jsonl
+      - name: Decode recorded frames
+        run: |
+          docker run --rm -v "$PWD:/src" -v /tmp/frigate:/frigate:ro -w /src \
+            -e FRIGATE_WS_CAPTURE=/frigate/ws.jsonl -e FRIGATE_REQUIRED=1 \
+            swift:6.0 bash -c 'swift test --filter WebSocketCaptureTests 2>&1 | tee ws.log; test ${PIPESTATUS[0]} -eq 0'
+          grep -q "WebSocketCaptureTests.testFramesFromRealFrigate' passed" ws.log
       - name: Frigate logs
         if: failure()
         run: |
