@@ -265,6 +265,27 @@ public struct Recording: Sendable, Equatable, Identifiable, Decodable {
         motion = try c.value("motion", or: 0)
         objects = try c.value("objects", or: 0)
         extra = try c.extras(["id", "start_time", "end_time", "duration", "segment_size", "motion", "objects"])
+        // A null heatmap means none.
+        if extra["motion_heatmap"] == .null { extra["motion_heatmap"] = nil }
+    }
+}
+
+/// A time range with no recordings, from ``FrigateClient/recordingGaps(cameras:after:before:scale:)``.
+public struct RecordingGap: Sendable, Equatable, Decodable {
+    /// Start of the gap, whole seconds.
+    public var startTime: Timestamp
+    /// End of the gap, whole seconds.
+    public var endTime: Timestamp
+
+    public init(startTime: Timestamp, endTime: Timestamp) {
+        self.startTime = startTime
+        self.endTime = endTime
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        startTime = try c.value("start_time", or: Timestamp(0))
+        endTime = try c.value("end_time", or: Timestamp(0))
     }
 }
 

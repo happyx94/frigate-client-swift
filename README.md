@@ -17,7 +17,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.3.2"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.4.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -66,7 +66,7 @@ headers. More in the [proxies and sessions guide](https://swiftpackageindex.com/
 | --- | --- |
 | Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent` |
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
-| Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingClipURL` |
+| Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
 | Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |

@@ -283,6 +283,59 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests[5].path, "/api/cam/start/10/end/20.5/clip.mp4")
     }
 
+    func testRecordingHeatmap() async throws {
+        StubProtocol.reset { _ in
+            .init(200, #"[{"id":"a","start_time":1,"end_time":2,"motion_heatmap":null},{"id":"b","start_time":2,"end_time":3,"motion_heatmap":{"3":7}}]"#)
+        }
+        let recs = try await stubClient().recordings(camera: "cam", after: Timestamp(0), before: Timestamp(10))
+        XCTAssertNil(recs[0].extra["motion_heatmap"])
+        XCTAssertEqual(recs[1].extra["motion_heatmap"], .object(["3": .number(7)]))
+    }
+
+    func testRecordingGaps() async throws {
+        StubProtocol.reset { _ in .init(200, #"[{"start_time":1000,"end_time":4600}]"#) }
+        let c = try stubClient()
+        let gaps = try await c.recordingGaps(
+            cameras: ["cam", "cam_b"], after: Timestamp(1000), before: Timestamp(4600), scale: 5.9)
+        XCTAssertEqual(gaps, [RecordingGap(startTime: Timestamp(1000), endTime: Timestamp(4600))])
+        let q = StubProtocol.requests[0].query
+        XCTAssertEqual(StubProtocol.requests[0].path, "/api/recordings/unavailable")
+        XCTAssertEqual(q["after"], "1000")
+        XCTAssertEqual(q["before"], "4600")
+        XCTAssertEqual(q["cameras"], "cam,cam_b")
+        XCTAssertEqual(q["scale"], "5")
+
+        _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: 0.2)
+        XCTAssertEqual(StubProtocol.requests[1].query["scale"], "1")
+        XCTAssertEqual(StubProtocol.requests[1].query["cameras"], "all")
+        _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: 1e19)
+        XCTAssertEqual(StubProtocol.requests.last?.query["scale"], "2147483647")
+        for scale in [0, -3, .nan] as [TimeInterval] {
+            _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: scale)
+            XCTAssertNil(StubProtocol.requests.last?.query["scale"])
+        }
+        let start = Date().timeIntervalSince1970
+        _ = try await c.recordingGaps()
+        let last = try XCTUnwrap(StubProtocol.requests.last?.query)
+        let before = try XCTUnwrap(Double(last["before"] ?? ""))
+        XCTAssertEqual(before, start, accuracy: 5)
+        XCTAssertEqual(try XCTUnwrap(Double(last["after"] ?? "")), before - 3600, accuracy: 0.001)
+        let sent = StubProtocol.requests.count
+        await assertThrows(try await c.recordingGaps(before: Timestamp(.infinity)))
+        await assertThrows(try await c.recordingGaps(after: Timestamp(.nan), before: Timestamp(10)))
+        XCTAssertEqual(StubProtocol.requests.count, sent)
+    }
+
+    func testRecordingClipChecksRange() async throws {
+        StubProtocol.reset { _ in .init(200, data: Data([0, 0, 0, 0x18])) }
+        let c = try stubClient()
+        await assertThrows(try await c.recordingClip(camera: "cam", start: Timestamp(200), end: Timestamp(200)))
+        await assertThrows(try await c.recordingClip(camera: "cam", start: Timestamp(300), end: Timestamp(200)))
+        await assertThrows(try await c.recordingClip(camera: "cam", start: Timestamp(.nan), end: Timestamp(200)))
+        await assertThrows(try await c.recordingClip(camera: "cam", start: Timestamp(1), end: Timestamp(.infinity)))
+        XCTAssertEqual(StubProtocol.requests.count, 0)
+    }
+
     func testMedia() async throws {
         StubProtocol.reset { _ in .init(200, data: Data([0xff, 0xd8, 0xff])) }
         let c = try stubClient()

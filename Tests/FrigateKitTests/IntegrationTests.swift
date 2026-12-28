@@ -111,12 +111,22 @@ final class IntegrationTests: XCTestCase {
 
     func testRecordings() async throws {
         let c = try FrigateClient(try env("FRIGATE_URL"))
-        let recs = try await until("recordings", 120) { () -> [Recording]? in
-            guard let r = try? await c.recordings(camera: "test_cam"), !r.isEmpty else { return nil }
+        // The test camera records 10 second segments; wait for a few to land.
+        let recs = try await until("recordings", 180) { () -> [Recording]? in
+            guard let r = try? await c.recordings(camera: "test_cam"), r.count >= 2 else { return nil }
             return r
         }
-        XCTAssertGreaterThan(recs[0].endTime, recs[0].startTime)
-        XCTAssertGreaterThan(recs[0].duration, 0)
+        for (i, r) in recs.enumerated() {
+            XCTAssertGreaterThan(r.endTime, r.startTime)
+            XCTAssertGreaterThan(r.duration, 0)
+            if i > 0 { XCTAssertGreaterThanOrEqual(r.startTime, recs[i - 1].startTime) }
+        }
+        let first = recs[0]
+        let last = recs[recs.count - 1]
+
+        // Nothing was recorded in 1970.
+        let none = try await c.recordings(camera: "test_cam", after: Timestamp(1000), before: Timestamp(4600))
+        XCTAssertTrue(none.isEmpty)
 
         let days = try await c.recordingsSummary(camera: "test_cam")
         XCTAssertFalse(days.isEmpty)
@@ -124,9 +134,27 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(days[0].day.count, 10)
         let all = try await c.recordingDays(cameras: ["test_cam"], timeZone: "utc")
         XCTAssertTrue(all.contains(days[0].day))
+        let other = try await c.recordingDays(cameras: ["no_such_cam"])
+        XCTAssertTrue(other.isEmpty)
+
+        // The 1970 hour is one gap; the span of the segments themselves is mostly covered.
+        let gaps = try await c.recordingGaps(cameras: ["test_cam"], after: Timestamp(1000), before: Timestamp(4600))
+        XCTAssertEqual(gaps, [RecordingGap(startTime: Timestamp(1000), endTime: Timestamp(4600))])
+        let covered = try await c.recordingGaps(after: first.startTime, before: last.endTime, scale: 5)
+        let missing = covered.reduce(0.0) { $0 + $1.endTime.seconds - $1.startTime.seconds }
+        XCTAssertLessThanOrEqual(missing, (last.endTime.seconds - first.startTime.seconds) / 2, "\(covered)")
 
         let clip = try await c.recordingClip(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime)
         XCTAssertGreaterThan(clip.count, 1000)
+        XCTAssertEqual(String(decoding: clip.dropFirst(4).prefix(4), as: UTF8.self), "ftyp")
+
+        // Nothing recorded gives a 400.
+        do {
+            _ = try await c.recordingClip(camera: "test_cam", start: Timestamp(1000), end: Timestamp(1010))
+            XCTFail("clip of an empty range")
+        } catch let e as FrigateError {
+            XCTAssertEqual(e.status, 400)
+        }
 
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("fc-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: dest) }
@@ -134,7 +162,7 @@ final class IntegrationTests: XCTestCase {
             try c.recordingClipURL(camera: "test_cam", start: recs[0].startTime, end: recs[0].endTime), to: dest)
         let size = try FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int ?? 0
         XCTAssertGreaterThan(size, 1000)
-        print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes")
+        print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes, \(covered.count) gap(s)")
     }
 
     func testAuthPort() async throws {

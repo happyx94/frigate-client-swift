@@ -142,7 +142,32 @@ extension FrigateClient {
         return (days ?? [:]).filter(\.value).keys.sorted()
     }
 
-    /// URL of an mp4 cut from a camera's recordings.
+    /// Time ranges between `after` and `before` where none of `cameras` (any camera when empty) recorded. Bounds
+    /// default as in ``recordings(camera:after:before:)``.
+    ///
+    /// Frigate checks the range in steps of `scale` seconds, rounded down to whole seconds with a minimum of one;
+    /// `nil`, zero or less uses its default of 30. Gap edges fall on those steps and are cut to whole seconds, so the
+    /// first gap can start just before `after` and the last can end just before `before`. Frigate treats a bound of
+    /// 0 as not set. A long range at a small scale is slow on the server. Throws ``FrigateError/invalidArgument(_:)``
+    /// for a NaN or infinite bound. Needs Frigate 0.17 or newer.
+    public func recordingGaps(
+        cameras: [String] = [], after: Timestamp? = nil, before: Timestamp? = nil, scale: TimeInterval? = nil
+    ) async throws -> [RecordingGap] {
+        let before = before ?? .now
+        let after = after ?? before - 3600
+        // Frigate walks the range step by step, so an infinite bound would never finish.
+        var query = [
+            ("after", try Self.pathTime(after)), ("before", try Self.pathTime(before)),
+            ("cameras", cameras.isEmpty ? "all" : cameras.joined(separator: ",")),
+        ]
+        if let scale, scale.isFinite, scale > 0 {
+            query.append(("scale", String(max(1, Int(min(scale.rounded(.down), Double(Int32.max)))))))
+        }
+        return try await getJSON("/recordings/unavailable", query: query, as: [RecordingGap]?.self) ?? []
+    }
+
+    /// URL of an mp4 cut from a camera's recordings. `end` should be after `start`;
+    /// ``recordingClip(camera:start:end:)`` checks that, this does not.
     public func recordingClipURL(camera: String, start: Timestamp, end: Timestamp) throws -> URL {
         try url("/\(try Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4")
     }
@@ -190,9 +215,16 @@ extension FrigateClient {
         try await send("GET", "/review/\(Escape.segment(id))/clip.mp4", capped: false).0
     }
 
-    /// An mp4 cut from a camera's recordings.
+    /// An mp4 cut from a camera's recordings. ``maxResponseSize`` doesn't apply; for long ranges,
+    /// ``download(_:to:)`` with ``recordingClipURL(camera:start:end:)`` writes to a file instead. Throws
+    /// ``FrigateError/invalidArgument(_:)`` before sending when `end` isn't after `start`, and Frigate answers 400
+    /// when nothing was recorded in the range. The stream is copied without re-encoding, so the clip starts at the
+    /// keyframe at or before `start` and can run a little long.
     public func recordingClip(camera: String, start: Timestamp, end: Timestamp) async throws -> Data {
-        try await send(
+        guard end.seconds > start.seconds else {
+            throw FrigateError.invalidArgument("recording clip needs an end after the start")
+        }
+        return try await send(
             "GET", "/\(Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4",
             capped: false
         ).0

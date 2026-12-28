@@ -1,7 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-27)
 
+Added:
+
+- `recordingGaps(cameras:after:before:scale:)` returns the time ranges where nothing was recorded, on some cameras
+  or all of them. Needs Frigate 0.17 or newer. `scale` is rounded down to whole seconds with a minimum of 1.
+- `RecordingGap`.
+
+Changed:
+
+- `recordingClip` throws `invalidArgument` before sending when `end` isn't after `start`.
+- `Recording.extra` leaves out `motion_heatmap` when Frigate sends it as null.
+
+CI:
+
+- The real-Frigate run covers gaps, an empty 1970 window, a 400 for a clip of an empty range and the clip's
+  MP4 header.
 - CI runs the tests on an Android emulator (x86_64, API 28, Swift 6.4.4), including the local
   test server cases. Before, Android was build only.
 - `testChangelogMatchesVersion` skips on Android, where the source tree isn't on the device.

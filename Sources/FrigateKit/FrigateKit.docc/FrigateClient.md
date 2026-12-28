@@ -40,6 +40,7 @@
 - ``recordings(camera:after:before:)``
 - ``recordingsSummary(camera:timeZone:)``
 - ``recordingDays(cameras:timeZone:)``
+- ``recordingGaps(cameras:after:before:scale:)``
 - ``recordingClipURL(camera:start:end:)``
 
 ### Media

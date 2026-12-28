@@ -46,6 +46,7 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``Recording``
 - ``RecordingDay``
 - ``RecordingHour``
+- ``RecordingGap``
 
 ### Media
 
