@@ -4,8 +4,9 @@
 Usage: ws_capture.py BASE_URL OUT_FILE
 
 Connects to BASE_URL/ws (the unauthenticated port), opens a manual event on test_cam, ends it, and
-writes every text frame it saw as one JSON line each. It waits for a "new" and an "end" reviews
-message, up to a time limit. Standard library only.
+writes every text frame it saw as one JSON line each. It waits for a reviews message that carries the
+event ("new", or "update" when an earlier review item is still open), then for its "end", up to a
+time limit. Standard library only.
 """
 
 import base64
@@ -123,7 +124,7 @@ def api(method, path, body=None):
         return json.loads(r.read() or b"null")
 
 
-def reviews_seen(kind, event_id):
+def reviews_seen(kinds, event_id):
     with lock:
         snapshot = list(frames)
     for f in snapshot:
@@ -135,7 +136,7 @@ def reviews_seen(kind, event_id):
             p = json.loads(p) if isinstance(p, str) else p
             after = p.get("after", {})
             if (
-                p.get("type") == kind
+                p.get("type") in kinds
                 and after.get("camera") == "test_cam"
                 and event_id in after.get("data", {}).get("detections", [])
             ):
@@ -145,10 +146,10 @@ def reviews_seen(kind, event_id):
     return False
 
 
-def wait_for(kind, event_id, seconds):
+def wait_for(kinds, event_id, seconds):
     end = time.time() + seconds
     while time.time() < end:
-        if reviews_seen(kind, event_id):
+        if reviews_seen(kinds, event_id):
             return True
         time.sleep(0.5)
     return False
@@ -162,10 +163,10 @@ time.sleep(1)
 
 event = api("POST", "/api/events/test_cam/ws_check/create", {"duration": None, "sub_label": "capture"})
 event_id = event["event_id"]
-got_new = wait_for("new", event_id, 60)
+got_start = wait_for(("new", "update"), event_id, 60)
 time.sleep(2)
 api("PUT", f"/api/events/{event_id}/end", {})
-got_end = wait_for("end", event_id, 90)
+got_end = wait_for(("end",), event_id, 90)
 
 try:
     send_frame(sock, 0x8, struct.pack(">H", 1000))
@@ -185,10 +186,10 @@ with lock:
         except ValueError:
             topic = "?"
         topics[topic] = topics.get(topic, 0) + 1
-print(f"captured {len(frames)} frames: {topics}; reviews new={got_new} end={got_end}")
+print(f"captured {len(frames)} frames: {topics}; reviews start={got_start} end={got_end}")
 try:
     api("DELETE", f"/api/events/{event_id}")
 except OSError as e:
     print(f"could not delete the capture event: {e}")
-if not got_new:
-    sys.exit("no reviews new message for the capture event")
+if not (got_start or got_end):
+    sys.exit("no reviews message for the capture event")

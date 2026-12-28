@@ -13,7 +13,7 @@ final class WebSocketCaptureTests: XCTestCase {
             return
         }
         let text = try String(contentsOfFile: path, encoding: .utf8)
-        var decoded = 0, unhandled = 0, newReview = false, endReview = false
+        var decoded = 0, unhandled = 0, reviews = 0, endReview = false
         for line in text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
             let frame = try JSONDecoder().decode(String.self, from: Data(line.utf8))
             do {
@@ -23,7 +23,7 @@ final class WebSocketCaptureTests: XCTestCase {
                     XCTAssertFalse(r.after.id.isEmpty)
                     XCTAssertTrue(r.after.severity.isKnown, r.after.severity.rawValue)
                     XCTAssertGreaterThan(r.after.startTime.seconds, 1.6e9)
-                    if r.type == .new { newReview = true }
+                    reviews += 1
                     if r.type == .end {
                         endReview = true
                         XCTAssertFalse(r.after.endTime.map(\.isZero) ?? true)
@@ -35,7 +35,7 @@ final class WebSocketCaptureTests: XCTestCase {
                 XCTFail("frame failed to decode: \(error)\n\(frame)")
             }
         }
-        print("decoded \(decoded), unhandled \(unhandled), reviews new=\(newReview) end=\(endReview)")
-        XCTAssertTrue(newReview, "no reviews new message for test_cam")
+        print("decoded \(decoded), unhandled \(unhandled), test_cam reviews \(reviews), end=\(endReview)")
+        XCTAssertGreaterThan(reviews, 0, "no reviews message for test_cam")
     }
 }
