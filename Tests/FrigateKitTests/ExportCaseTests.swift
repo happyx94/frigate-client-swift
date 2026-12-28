@@ -162,16 +162,35 @@ final class ExportCaseTests: XCTestCase {
         await assertUnsupported(try await c.exportCase("c1"))
         await assertUnsupported(try await c.createExportCase(name: "x"))
         await assertUnsupported(try await c.exportJobs())
-        await assertUnsupported(try await c.startExports([ExportBatchItem(camera: "cam", start: s, end: e)]))
+        await assertUnsupported(try await c.startExports([BatchExportItem(camera: "cam", start: s, end: e)]))
         await assertUnsupported(
             try await c.startExport(camera: "cam", start: s, end: e, options: ExportOptions(caseID: "c1")))
         await assertUnsupported(try await c.assignExports(["a"], to: "c1"))
         await assertUnsupported(try await c.deleteExportCase("c1"))
         await assertUnsupported(try await c.updateExportCase("c1", name: "x"))
+        await assertUnsupported(try await c.unassignExports(["a"]))
+        // downloadExportCaseArchive uses a download task, which this stub can't serve on Linux; LiveServerTests
+        // checks it against a server without the route.
         // The version check stops the single export before it is sent.
         XCTAssertFalse(StubProtocol.requests.contains { $0.path.hasPrefix("/api/export/cam") })
         XCTAssertEqual(
             FrigateUnsupported(feature: "export cases").description, "frigate: export cases need Frigate 0.18 or newer")
+    }
+
+    func testOnlyABareNotFoundMeansMissingRoute() async throws {
+        let empty = FrigateError.api(status: 404, message: nil, body: Data())
+        let html = FrigateError.api(status: 404, message: nil, body: Data("<html>nope</html>".utf8))
+        let own = FrigateError.api(status: 404, message: "Export case not found", body: Data())
+        let bare = FrigateError.api(status: 404, message: "Not Found", body: Data())
+        let collide = FrigateError.api(status: 405, message: "Method Not Allowed", body: Data())
+        XCTAssertFalse(FrigateClient.missingRoute(empty))
+        XCTAssertFalse(FrigateClient.missingRoute(html))
+        XCTAssertFalse(FrigateClient.missingRoute(own))
+        XCTAssertTrue(FrigateClient.missingRoute(bare))
+        XCTAssertTrue(FrigateClient.missingRoute(collide))
+        // A proxy's empty 404 comes through as a plain not-found.
+        StubProtocol.reset { _ in .init(404) }
+        await assertThrows(try await stubClient().exportCases()) { XCTAssertTrue($0.isNotFound) }
     }
 
     func testDeleteExportsFallback() async throws {
@@ -234,11 +253,11 @@ final class ExportCaseTests: XCTestCase {
         }
         let c = try stubClient()
         let items = [
-            ExportBatchItem(camera: "cam", start: Timestamp(100), end: Timestamp(160.5), name: "first", clientItemID: "one"),
-            ExportBatchItem(camera: "cam", start: Timestamp(1000), end: Timestamp(1060)),
+            BatchExportItem(camera: "cam", start: Timestamp(100), end: Timestamp(160.5), name: "first", clientItemID: "one"),
+            BatchExportItem(camera: "cam", start: Timestamp(1000), end: Timestamp(1060)),
         ]
         let res = try await c.startExports(
-            items, options: ExportBatchOptions(newCaseName: "Porch", newCaseDescription: "boxes"))
+            items, options: BatchExportOptions(newCaseName: "Porch", newCaseDescription: "boxes"))
         XCTAssertEqual(res.caseID, "newcase")
         XCTAssertEqual(res.exportIDs, ["cam_a"])
         XCTAssertEqual(res.results.count, 2)
@@ -259,7 +278,7 @@ final class ExportCaseTests: XCTestCase {
 
         // An existing case wins over a new one.
         _ = try await c.startExports(
-            Array(items.prefix(1)), options: ExportBatchOptions(caseID: "c1", newCaseName: "ignored"))
+            Array(items.prefix(1)), options: BatchExportOptions(caseID: "c1", newCaseName: "ignored"))
         let body = StubProtocol.requests[1].json
         XCTAssertEqual(body["export_case_id"] as? String, "c1")
         XCTAssertNil(body["new_case_name"])
@@ -269,12 +288,12 @@ final class ExportCaseTests: XCTestCase {
         XCTAssertEqual((StubProtocol.requests.last?.json["items"] as? [Any])?.count, 50)
 
         let n = StubProtocol.requests.count
-        let bad: [[ExportBatchItem]] = [
+        let bad: [[BatchExportItem]] = [
             [],
             Array(repeating: items[1], count: FrigateClient.maxBatchExports + 1),
-            [ExportBatchItem(camera: "", start: Timestamp(100), end: Timestamp(200))],
-            [ExportBatchItem(camera: "cam", start: Timestamp(200), end: Timestamp(100))],
-            [ExportBatchItem(camera: "cam", start: Timestamp(0), end: Timestamp(100))],
+            [BatchExportItem(camera: "", start: Timestamp(100), end: Timestamp(200))],
+            [BatchExportItem(camera: "cam", start: Timestamp(200), end: Timestamp(100))],
+            [BatchExportItem(camera: "cam", start: Timestamp(0), end: Timestamp(100))],
         ]
         for b in bad {
             await assertThrows(try await c.startExports(b)) {

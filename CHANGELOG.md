@@ -9,7 +9,8 @@ Added (Frigate 0.18):
   `downloadExportCaseArchive(_:to:)` for a zip of every finished export in a case. `Export.caseID` and
   `ExportOptions.caseID` start an export straight into a case.
 - `startExports(_:options:)` queues up to 50 exports in one call, each with its own camera and range, optionally into
-  a new or existing case, and returns a result per item.
+  a new or existing case, and returns a result per item (`BatchExportItem`, `BatchExportOptions`,
+  `BatchExportResult`).
 - `exports(_:)` takes an `ExportsQuery` to filter by case (or no case), cameras and date. Older servers ignore the
   filters, so it also filters on the client.
 - `deleteExports` deletes several exports at once; on 0.18 it is all or nothing. Older servers get one DELETE per

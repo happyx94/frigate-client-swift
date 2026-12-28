@@ -87,7 +87,7 @@ public struct ExportsQuery: Sendable, Hashable {
 }
 
 /// One export in a ``FrigateClient/startExports(_:options:)`` batch.
-public struct ExportBatchItem: Sendable, Hashable {
+public struct BatchExportItem: Sendable, Hashable {
     /// The camera to export.
     public var camera: String
     /// Start of the range.
@@ -111,7 +111,7 @@ public struct ExportBatchItem: Sendable, Hashable {
 
 /// Which case a ``FrigateClient/startExports(_:options:)`` batch goes into. With neither field set the exports belong
 /// to no case.
-public struct ExportBatchOptions: Sendable, Hashable {
+public struct BatchExportOptions: Sendable, Hashable {
     /// Adds the exports to an existing case. Needs an admin; Frigate answers 403 to anyone else.
     public var caseID: String?
     /// Makes a new case for the batch when ``caseID`` is nil. Any user who can see the cameras can do this. Frigate
@@ -129,13 +129,13 @@ public struct ExportBatchOptions: Sendable, Hashable {
 }
 
 /// Frigate's answer to ``FrigateClient/startExports(_:options:)``.
-public struct ExportBatchResult: Sendable, Equatable, Decodable {
+public struct BatchExportResult: Sendable, Equatable, Decodable {
     /// The case the batch went into, or nil.
     public var caseID: String?
     /// The exports that were queued.
     public var exportIDs: [String]
     /// One result per item, in request order.
-    public var results: [ExportBatchItemResult]
+    public var results: [BatchExportItemResult]
     /// Fields not listed above.
     public var extra: [String: JSONValue]
 
@@ -150,7 +150,7 @@ public struct ExportBatchResult: Sendable, Equatable, Decodable {
 }
 
 /// The result for one item of an export batch.
-public struct ExportBatchItemResult: Sendable, Equatable, Decodable {
+public struct BatchExportItemResult: Sendable, Equatable, Decodable {
     /// The item's camera.
     public var camera: String
     /// The new export's ID, or nil when the item failed.
@@ -163,7 +163,7 @@ public struct ExportBatchItemResult: Sendable, Equatable, Decodable {
     public var error: String?
     /// The item's position in the request.
     public var itemIndex: Int
-    /// The ``ExportBatchItem/clientItemID`` you sent, if any.
+    /// The ``BatchExportItem/clientItemID`` you sent, if any.
     public var clientItemID: String?
     /// Fields not listed above.
     public var extra: [String: JSONValue]
@@ -216,10 +216,11 @@ extension FrigateClient {
     /// The most items Frigate takes in one ``startExports(_:options:)`` call.
     public static let maxBatchExports = 50
 
-    /// The answer an older server gives for a route it doesn't have: FastAPI's bare 404, or a 405 when the path
-    /// collides with another route.
+    /// The answer an older server gives for a route it doesn't have: FastAPI's 404 with the detail `Not Found`, or a
+    /// 405 when the path collides with another route. Any other 404 stays a plain error.
     static func missingRoute(_ e: FrigateError) -> Bool {
-        e.status == 405 || (e.status == 404 && !frigateNotFound(e))
+        if case .api(404, "Not Found"?, _) = e { return true }
+        return e.status == 405
     }
 
     @discardableResult
@@ -321,12 +322,12 @@ extension FrigateClient {
     ///
     /// Items Frigate can't export, such as a range with no recordings, fail on their own and the rest go ahead; see
     /// each item's result. Frigate answers 400 when no item could be queued and 503 when its export queue has no room
-    /// for the whole batch. An existing ``ExportBatchOptions/caseID`` wins over a new case and needs an admin; any user who
+    /// for the whole batch. An existing ``BatchExportOptions/caseID`` wins over a new case and needs an admin; any user who
     /// can see the cameras can start a batch into a new case. Bad items throw
     /// ``FrigateError/invalidArgument(_:)`` before sending, with the same range rules as
     /// ``startExport(camera:start:end:options:)``. Use ``waitForExport(_:interval:timeout:)`` on each ID.
-    public func startExports(_ items: [ExportBatchItem], options: ExportBatchOptions = ExportBatchOptions())
-        async throws -> ExportBatchResult
+    public func startExports(_ items: [BatchExportItem], options: BatchExportOptions = BatchExportOptions())
+        async throws -> BatchExportResult
     {
         guard (1...Self.maxBatchExports).contains(items.count) else {
             throw FrigateError.invalidArgument("a batch takes 1 to \(Self.maxBatchExports) exports, got \(items.count)")
@@ -358,7 +359,7 @@ extension FrigateClient {
         }
         return try await orUnsupported("batch exports") {
             let (data, _) = try await send("POST", "/exports/batch", body: .object(body))
-            return try decode(ExportBatchResult.self, data, context: "POST /exports/batch")
+            return try decode(BatchExportResult.self, data, context: "POST /exports/batch")
         }
     }
 

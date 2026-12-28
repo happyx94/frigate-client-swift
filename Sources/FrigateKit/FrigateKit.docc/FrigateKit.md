@@ -60,10 +60,10 @@ Unofficial. Not affiliated with Frigate or its authors.
 
 - ``ExportCase``
 - ``ExportsQuery``
-- ``ExportBatchItem``
-- ``ExportBatchOptions``
-- ``ExportBatchResult``
-- ``ExportBatchItemResult``
+- ``BatchExportItem``
+- ``BatchExportOptions``
+- ``BatchExportResult``
+- ``BatchExportItemResult``
 - ``FrigateUnsupported``
 
 ### Media

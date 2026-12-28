@@ -84,8 +84,8 @@ websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for exam
 | Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent` |
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
-| Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `exportVideoURL`, `downloadExport` |
-| Export cases (Frigate 0.18+) | `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase`, `assignExports`, `startExports`, `deleteExports`, `exportJobs`, `exportThumbnail`, `downloadExportCaseArchive` |
+| Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `deleteExports`, `exportVideoURL`, `downloadExport`, `exportThumbnail`, `exportThumbnailURL` |
+| Export cases (Frigate 0.18+) | `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase`, `assignExports`, `unassignExports`, `exports(_:)`, `startExports`, `exportJobs`, `exportCaseArchiveURL`, `downloadExportCaseArchive` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
 | Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |
@@ -122,9 +122,9 @@ Frigate 0.18 can group exports into cases, start many exports in one call and de
 
 ```swift
 let res = try await frigate.startExports([
-    ExportBatchItem(camera: "front_door", start: t1, end: t2, name: "Arrives"),
-    ExportBatchItem(camera: "driveway", start: t3, end: t4, name: "Leaves"),
-], options: ExportBatchOptions(newCaseName: "Package drop"))
+    BatchExportItem(camera: "front_door", start: t1, end: t2, name: "Arrives"),
+    BatchExportItem(camera: "driveway", start: t3, end: t4, name: "Leaves"),
+], options: BatchExportOptions(newCaseName: "Package drop"))
 for id in res.exportIDs { _ = try await frigate.waitForExport(id, timeout: 300) }
 if let caseID = res.caseID {
     try await frigate.downloadExportCaseArchive(caseID, to: URL(fileURLWithPath: "package-drop.zip"))

@@ -312,13 +312,13 @@ final class IntegrationTests: XCTestCase {
         // A viewer can batch exports into a new case, but not into an existing one.
         await forbidden(
             try await viewer.startExports(
-                [ExportBatchItem(camera: "test_cam", start: start, end: end)], options: ExportBatchOptions(caseID: kase.id)))
+                [BatchExportItem(camera: "test_cam", start: start, end: end)], options: BatchExportOptions(caseID: kase.id)))
         let res = try await viewer.startExports(
             [
-                ExportBatchItem(camera: "test_cam", start: start, end: end, name: "ci batch 1", clientItemID: "one"),
-                ExportBatchItem(camera: "test_cam", start: Timestamp(1000), end: Timestamp(1030), clientItemID: "empty"),
-                ExportBatchItem(camera: "test_cam", start: start, end: end, name: "ci batch 2", clientItemID: "two"),
-            ], options: ExportBatchOptions(newCaseName: "ci batch case"))
+                BatchExportItem(camera: "test_cam", start: start, end: end, name: "ci batch 1", clientItemID: "one"),
+                BatchExportItem(camera: "test_cam", start: Timestamp(1000), end: Timestamp(1030), clientItemID: "empty"),
+                BatchExportItem(camera: "test_cam", start: start, end: end, name: "ci batch 2", clientItemID: "two"),
+            ], options: BatchExportOptions(newCaseName: "ci batch case"))
         let batchCase = try XCTUnwrap(res.caseID)
         cases.append(batchCase)
         XCTAssertEqual(res.exportIDs.count, 2)
