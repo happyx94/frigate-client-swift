@@ -58,6 +58,20 @@ final class LiveServerTests: XCTestCase {
         XCTAssertEqual(left, ["clip.mp4"])
     }
 
+    func testDownloadExport() async throws {
+        let c = try FrigateClient(try server(), auth: .token("t.o.k"), maxResponseSize: 1000)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dest = dir.appendingPathComponent("export.mp4")
+        let e = Export(id: "cam_x", videoPath: "/media/frigate/exports/200000.mp4")
+        XCTAssertEqual(try c.exportVideoURL(e).absoluteString, "\(try server())/exports/200000.mp4")
+        try await c.downloadExport(e, to: dest)
+        XCTAssertEqual(try Data(contentsOf: dest), Data((0..<200_000).map { UInt8($0 % 251) }))
+        let anon = try FrigateClient(try server())
+        await assertThrows(try await anon.downloadExport(e, to: dest)) { XCTAssertTrue($0.isUnauthorized) }
+    }
+
     func testResponseCap() async throws {
         let base = try server()
         let c = try FrigateClient(base, maxResponseSize: 1000)

@@ -119,7 +119,7 @@ public final class FrigateClient: Sendable {
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.4.1"
+    public static let libraryVersion = "0.5.0"
 
     /// How much a call reads into memory by default: 64 MiB. See ``maxResponseSize``.
     public static let defaultMaxResponseSize = 64 << 20
@@ -512,15 +512,17 @@ public final class FrigateClient: Sendable {
     }
 
     func send(
-        _ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil, capped: Bool = true
+        _ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil, capped: Bool = true,
+        headers: [String: String] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
         guard Self.isToken(method) else { throw FrigateError.invalidArgument("bad HTTP method \(method.debugDescription)") }
         let raw = try body.map { try JSONEncoder().encode($0) }
         let target = try url(path, query: query)
         return try await withAuthRetry { token in
-            try await self.session.fetch(
-                self.makeRequest(method, target, token: token, body: raw), limit: capped ? self.maxResponseSize : nil,
-                context: "\(method) \(path)")
+            var req = self.makeRequest(method, target, token: token, body: raw)
+            for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
+            return try await self.session.fetch(
+                req, limit: capped ? self.maxResponseSize : nil, context: "\(method) \(path)")
         } response: { data, response in
             (response, data)
         }

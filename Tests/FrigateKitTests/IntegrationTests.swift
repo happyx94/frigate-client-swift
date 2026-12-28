@@ -173,6 +173,73 @@ final class IntegrationTests: XCTestCase {
         print("passed: recordings, \(recs.count) segments, clip \(clip.count) bytes")
     }
 
+    func testExports() async throws {
+        // The internal port acts as admin, which renaming and deleting need.
+        let admin = try FrigateClient(try env("FRIGATE_URL"))
+        let proxy = ProcessInfo.processInfo.environment["FRIGATE_PROXY_SECRET"].map { FrigateClient.ProxyAuth(secret: $0) }
+        let viewer = try FrigateClient(
+            try env("FRIGATE_AUTH_URL"), auth: .login(user: try env("FRIGATE_USER"), password: try env("FRIGATE_PASSWORD")),
+            proxy: proxy)
+        let recs = try await until("two recordings", 180) { () -> [Recording]? in
+            guard let r = try? await admin.recordings(camera: "test_cam"), r.count >= 2 else { return nil }
+            return r
+        }
+        let (start, end) = (recs[0].startTime, recs[1].endTime)
+        var created: [String] = []
+        do {
+            // A viewer can export a camera it can see.
+            let id = try await viewer.startExport(
+                camera: "test_cam", start: start, end: end, options: ExportOptions(name: "ci export"))
+            created.append(id)
+            let e = try await viewer.waitForExport(id, interval: 0.5, timeout: 120)
+            XCTAssertEqual(e.id, id)
+            XCTAssertEqual(e.camera, "test_cam")
+            XCTAssertEqual(e.name, "ci export")
+            XCTAssertFalse(e.inProgress)
+            let listed = try await viewer.exports()
+            XCTAssertTrue(listed.contains { $0.id == id })
+
+            // The file is served next to the API, behind the same auth, and streams to disk.
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fc-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let dest = dir.appendingPathComponent("export.mp4")
+            try await viewer.downloadExport(e, to: dest)
+            let head = try FileHandle(forReadingFrom: dest).readData(ofLength: 1024)
+            XCTAssertEqual(head.count, 1024)
+            XCTAssertEqual(String(decoding: head[4..<8], as: UTF8.self), "ftyp")
+
+            // Renaming needs an admin.
+            await assertThrows(try await viewer.renameExport(id, to: "renamed")) { XCTAssertEqual($0.status, 403) }
+            try await admin.renameExport(id, to: "renamed")
+            let renamed = try await viewer.export(id)
+            XCTAssertEqual(renamed.name, "renamed")
+
+            // A timelapse goes through the custom endpoint on 0.18.
+            let tl = try await admin.startExport(
+                camera: "test_cam", start: start, end: end, options: ExportOptions(name: "ci timelapse", timelapse: true))
+            created.append(tl)
+            let t = try await admin.waitForExport(tl, interval: 0.5, timeout: 120)
+            XCTAssertEqual(t.name, "ci timelapse")
+            XCTAssertFalse(t.inProgress)
+
+            // Nothing recorded in 1970.
+            await assertThrows(try await viewer.startExport(camera: "test_cam", start: Timestamp(1000), end: Timestamp(1030))) {
+                XCTAssertEqual($0.status, 400)
+            }
+
+            for x in [id, tl] {
+                try await admin.deleteExport(x)
+                await assertThrows(try await viewer.export(x)) { XCTAssertTrue($0.isNotFound) }
+            }
+            created = []
+        } catch {
+            for x in created { try? await admin.deleteExport(x) }
+            throw error
+        }
+        print("passed: exports")
+    }
+
     func testAuthPort() async throws {
         let url = try env("FRIGATE_AUTH_URL")
         let user = try env("FRIGATE_USER")

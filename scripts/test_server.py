@@ -8,6 +8,7 @@ On port A:
   /api/same          302 to /api/echo
   /api/cross         307 to port B (another origin)
   /api/file/<n>.bin  n bytes, needs "Bearer t.o.k"
+  /exports/<n>.mp4   n bytes, needs "Bearer t.o.k"
   /api/missing.bin   404 with a JSON message
   /api/sized/<n>     n bytes with Content-Length
   /api/chunked/<n>   n bytes, chunked, no Content-Length
@@ -49,6 +50,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(401, b'{"message":"unauthorized"}')
             n = int(path[len("/api/file/"):-4])
             return self.send(200, bytes(i % 251 for i in range(n)), "application/octet-stream")
+        if port == PORT_A and path.startswith("/exports/") and path.endswith(".mp4"):
+            # Frigate serves export files outside /api, behind the same auth.
+            if self.headers.get("Authorization") != "Bearer t.o.k":
+                return self.send(401, b'{"message":"unauthorized"}')
+            n = int(path[len("/exports/"):-4])
+            return self.send(200, bytes(i % 251 for i in range(n)), "video/mp4")
         if port == PORT_A and path == "/api/missing.bin":
             return self.send(404, b'{"message":"Clip not found"}')
         if port == PORT_A and path.startswith("/api/sized/"):

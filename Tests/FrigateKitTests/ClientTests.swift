@@ -320,13 +320,13 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(q["cameras"], "cam,cam_b")
         XCTAssertEqual(q["scale"], "5")
 
-        _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: 0.2)
+        _ = try await c.recordingGaps(after: Timestamp(1), before: Timestamp(10), scale: 0.2)
         XCTAssertEqual(StubProtocol.requests[1].query["scale"], "1")
         XCTAssertEqual(StubProtocol.requests[1].query["cameras"], "all")
-        _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: 1e19)
+        _ = try await c.recordingGaps(after: Timestamp(1), before: Timestamp(10), scale: 1e19)
         XCTAssertEqual(StubProtocol.requests.last?.query["scale"], "2147483647")
         for scale in [0, -3, .nan] as [TimeInterval] {
-            _ = try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10), scale: scale)
+            _ = try await c.recordingGaps(after: Timestamp(1), before: Timestamp(10), scale: scale)
             XCTAssertNil(StubProtocol.requests.last?.query["scale"])
         }
         let start = Date().timeIntervalSince1970
@@ -338,6 +338,11 @@ final class ClientTests: XCTestCase {
         let sent = StubProtocol.requests.count
         await assertThrows(try await c.recordingGaps(before: Timestamp(.infinity)))
         await assertThrows(try await c.recordingGaps(after: Timestamp(.nan), before: Timestamp(10)))
+        // Frigate walks the range one step at a time, so far-off bounds are refused before sending.
+        await assertThrows(try await c.recordingGaps(after: Timestamp(0), before: Timestamp(10)))
+        await assertThrows(try await c.recordingGaps(after: Timestamp(-5), before: Timestamp(10)))
+        await assertThrows(try await c.recordingGaps(after: Timestamp(1), before: Timestamp(253_402_300_800)))
+        await assertThrows(try await c.recordingGaps(after: Timestamp(-1e300), before: Timestamp(1e300)))
         XCTAssertEqual(StubProtocol.requests.count, sent)
     }
 

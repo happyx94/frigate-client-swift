@@ -17,7 +17,7 @@ Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-cli
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.4.1"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.5.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -67,6 +67,7 @@ headers. More in the [proxies and sessions guide](https://swiftpackageindex.com/
 | Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent` |
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
+| Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `exportVideoURL`, `downloadExport` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
 | Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |
@@ -83,6 +84,19 @@ Clips can be large. `download(_:to:)` streams one to a file with the client's au
 ```swift
 try await frigate.download(try frigate.clipURL(eventID), to: URL(fileURLWithPath: "clip.mp4"))
 ```
+
+Exports are saved mp4s that Frigate cuts in the background. Start one, wait for it, then stream it to a file:
+
+```swift
+let id = try await frigate.startExport(
+    camera: "front_door", start: Timestamp(start), end: Timestamp(end), options: ExportOptions(name: "Porch"))
+let export = try await frigate.waitForExport(id, timeout: 300)
+try await frigate.downloadExport(export, to: URL(fileURLWithPath: "porch.mp4"))
+try await frigate.deleteExport(id)  // renaming and deleting need an admin
+```
+
+`waitForExport` stops when its task is cancelled. Export reads skip the 5 second cache Frigate's nginx keeps for
+API reads, so a rename shows up right away.
 
 ## Errors
 

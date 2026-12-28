@@ -48,6 +48,14 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``RecordingHour``
 - ``RecordingGap``
 
+### Exports
+
+- ``Export``
+- ``ExportJob``
+- ``ExportOptions``
+- ``ExportFailed``
+- ``ExportTimedOut``
+
 ### Media
 
 - ``SnapshotOptions``

@@ -43,6 +43,18 @@
 - ``recordingGaps(cameras:after:before:scale:)``
 - ``recordingClipURL(camera:start:end:)``
 
+### Exports
+
+- ``exports()``
+- ``export(_:)``
+- ``exportJob(_:)``
+- ``startExport(camera:start:end:options:)``
+- ``waitForExport(_:interval:timeout:)``
+- ``renameExport(_:to:)``
+- ``deleteExport(_:)``
+- ``exportVideoURL(_:)``
+- ``downloadExport(_:to:)``
+
 ### Media
 
 - ``eventSnapshot(_:options:)``

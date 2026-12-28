@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 (2026-12-28)
+
+Added:
+
+- Exports: `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport(camera:start:end:options:)`,
+  `renameExport`, `deleteExport`, `exportVideoURL` and `downloadExport(_:to:)`, which streams the mp4 to a file
+  without the response cap. Export reads send `X-Cache-Bypass: 1` so Frigate's 5 second API cache doesn't hide a
+  change made a moment ago.
+- `waitForExport(_:interval:timeout:)` polls until an export is done. It throws `ExportTimedOut` after the timeout,
+  `CancellationError` when its task is cancelled, and `ExportFailed` when Frigate 0.18 reports the job failed.
+- `ExportOptions` with a name, preview footage and timelapse. Timelapse uses the custom export endpoint on 0.18 and
+  falls back to `timelapse_25x` on older servers. Rename and delete also handle the older routes.
+
+Changed:
+
+- `recordingGaps` throws `invalidArgument` before sending when a bound is at or before the Unix epoch or in the year
+  10000 or later, matching the Go client. Frigate walks the range step by step, so a far-off bound kept it busy.
+
+CI:
+
+- The real-Frigate run exports a short range as a viewer, waits, downloads and checks the mp4, renames it as an admin,
+  exports a timelapse, and deletes both.
+
 ## 0.4.1 (2026-12-27)
 
 Fixed:

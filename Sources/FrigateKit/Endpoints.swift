@@ -166,15 +166,19 @@ extension FrigateClient {
     ///
     /// Frigate checks the range in steps of `scale` seconds, rounded down to whole seconds with a minimum of one;
     /// `nil`, zero or less uses its default of 30. Gap edges fall on those steps and are cut to whole seconds, so the
-    /// first gap can start just before `after` and the last can end just before `before`. Frigate treats a bound of
-    /// 0 as not set. A long range at a small scale is slow on the server. Throws ``FrigateError/invalidArgument(_:)``
-    /// for a NaN or infinite bound. Needs Frigate 0.17 or newer.
+    /// first gap can start just before `after` and the last can end just before `before`. A long range at a small
+    /// scale is slow on the server, so both bounds must be after the Unix epoch and before the year 10000; anything
+    /// else, NaN included, throws ``FrigateError/invalidArgument(_:)`` before sending. Needs Frigate 0.17 or newer.
     public func recordingGaps(
         cameras: [String] = [], after: Timestamp? = nil, before: Timestamp? = nil, scale: TimeInterval? = nil
     ) async throws -> [RecordingGap] {
         let before = before ?? .now
         let after = after ?? before - 3600
-        // Frigate walks the range step by step, so an infinite bound would never finish.
+        // Frigate walks the range step by step, so a far-off bound would take forever.
+        guard Self.inRange(after), Self.inRange(before) else {
+            throw FrigateError.invalidArgument(
+                "recording gaps need times after the Unix epoch and before the year 10000")
+        }
         var query = [
             ("after", try Self.pathTime(after)), ("before", try Self.pathTime(before)),
             ("cameras", cameras.isEmpty ? "all" : cameras.joined(separator: ",")),
@@ -261,6 +265,11 @@ extension FrigateClient {
         guard SameOriginRedirects.Origin(source) == SameOriginRedirects.Origin(baseURL),
             source.absoluteString.hasPrefix(baseURL.absoluteString + "/")
         else { throw FrigateError.invalidArgument("download URL is not on this server's API") }
+        try await downloadFile(source, to: destination)
+    }
+
+    /// Downloads `source`, which the caller has checked is on this server, to `destination`.
+    func downloadFile(_ source: URL, to destination: URL) async throws {
         let file = try await withAuthRetry { token in
             try await self.session.fetchFile(self.makeRequest("GET", source, token: token, body: nil))
         } response: { file, http in
