@@ -10,9 +10,7 @@ tests against a real Frigate 0.18 container.
 
 Unofficial. Not affiliated with Frigate or its authors.
 
-Same REST surface as [frigate-client-go](https://github.com/happyx94/frigate-client-go),
-[frigate-client](https://github.com/happyx94/frigate-client-js) for TypeScript and
-[frigate-client-rs](https://github.com/happyx94/frigate-client-rs).
+Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 
 ## Install
 
@@ -113,6 +111,17 @@ body is read whole and then checked.
 
 The client follows redirects only to the same scheme, host and port, so a token or password never goes to another
 host. If you pass your own `URLSession`, give it a `SameOriginRedirects` delegate to keep that.
+
+## Other languages
+
+The same client exists in four languages. All four cover the same REST calls: events, review items, recordings,
+exports, media, system info and login or proxy auth. They differ in what else they ship.
+
+| Language | Repo | Package | MQTT and websocket decoders | Runtime |
+| --- | --- | --- | --- | --- |
+| Go | [frigate-client-go](https://github.com/happyx94/frigate-client-go) | [pkg.go.dev](https://pkg.go.dev/github.com/happyx94/frigate-client-go) | Yes | Standard library only, Go 1.22+ |
+| TypeScript / JavaScript | [frigate-client-js](https://github.com/happyx94/frigate-client-js) | [npm: `frigate-client`](https://www.npmjs.com/package/frigate-client) | Yes | No dependencies, Node 20+, Deno, Bun, browsers |
+| Rust | [frigate-client-rs](https://github.com/happyx94/frigate-client-rs) | [crates.io: `frigate-client`](https://crates.io/crates/frigate-client) | No | tokio and reqwest, MSRV 1.85 |
 
 ## License
 
