@@ -15,12 +15,15 @@ public struct Export: Sendable, Equatable, Identifiable, Decodable {
     public var thumbPath: String
     /// True while Frigate is still writing the file.
     public var inProgress: Bool
-    /// Fields not listed above, such as `export_case` on Frigate 0.18.
+    /// Fields not listed above. Frigate 0.18's `export_case` stays here as sent; ``caseID`` reads it for you.
     public var extra: [String: JSONValue]
+    /// The export case the export belongs to, or nil. Cases need Frigate 0.18. See ``ExportCase``.
+    public var caseID: String?
 
+    /// Makes an export value, for tests and previews.
     public init(
         id: String, camera: String = "", name: String = "", date: Timestamp = Timestamp(0), videoPath: String = "",
-        thumbPath: String = "", inProgress: Bool = false, extra: [String: JSONValue] = [:]
+        thumbPath: String = "", inProgress: Bool = false, extra: [String: JSONValue] = [:], caseID: String? = nil
     ) {
         self.id = id
         self.camera = camera
@@ -30,8 +33,11 @@ public struct Export: Sendable, Equatable, Identifiable, Decodable {
         self.thumbPath = thumbPath
         self.inProgress = inProgress
         self.extra = extra
+        self.caseID = caseID
     }
 
+    /// Decodes Frigate's JSON. The case comes from `export_case_id`, or from `export_case`, which Frigate sends as
+    /// an ID in the list and as the whole case object for a single export.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         id = try c.decode(String.self, forKey: AnyKey("id"))
@@ -42,6 +48,12 @@ public struct Export: Sendable, Equatable, Identifiable, Decodable {
         thumbPath = try c.value("thumb_path", or: "")
         inProgress = try c.value("in_progress", or: false)
         extra = try c.extras(["id", "camera", "name", "date", "video_path", "thumb_path", "in_progress"])
+        caseID = Self.caseRef(extra["export_case_id"]) ?? Self.caseRef(extra["export_case"])
+    }
+
+    static func caseRef(_ v: JSONValue?) -> String? {
+        let id = v?.stringValue ?? v?["id"]?.stringValue
+        return id?.isEmpty == false ? id : nil
     }
 }
 
@@ -63,9 +75,18 @@ public struct ExportJob: Sendable, Equatable, Identifiable, Decodable {
     public var currentStep: String
     /// 0 to 100.
     public var progressPercent: Double
+    /// `export` for now; Frigate 0.18 sends it so other job types can follow.
+    public var jobType: String
+    /// The export case the export goes into, or nil.
+    public var caseID: String?
+    /// Start of the range that was asked for.
+    public var requestStart: Timestamp
+    /// End of the range that was asked for.
+    public var requestEnd: Timestamp
     /// Fields not listed above.
     public var extra: [String: JSONValue]
 
+    /// Decodes Frigate's JSON.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         id = try c.decode(String.self, forKey: AnyKey("id"))
@@ -77,9 +98,14 @@ public struct ExportJob: Sendable, Equatable, Identifiable, Decodable {
         errorMessage = try c.value("error_message", or: "")
         currentStep = try c.value("current_step", or: "")
         progressPercent = try c.value("progress_percent", or: 0)
+        jobType = try c.value("job_type", or: "")
+        caseID = try c.optional("export_case_id")
+        if caseID?.isEmpty == true { caseID = nil }
+        requestStart = try c.value("request_start_time", or: Timestamp(0))
+        requestEnd = try c.value("request_end_time", or: Timestamp(0))
         extra = try c.extras([
             "id", "status", "camera", "name", "start_time", "end_time", "error_message", "current_step",
-            "progress_percent",
+            "progress_percent", "job_type", "export_case_id", "request_start_time", "request_end_time",
         ])
     }
 }
@@ -93,11 +119,17 @@ public struct ExportOptions: Sendable, Hashable {
     /// Speed the export up 25 times. On Frigate 0.18 this uses the custom export endpoint with Frigate's default
     /// timelapse settings; older servers get the `timelapse_25x` playback option.
     public var timelapse: Bool
+    /// Puts the export in an existing export case. Needs an admin and Frigate 0.18; on older servers
+    /// ``FrigateClient/startExport(camera:start:end:options:)`` throws ``FrigateUnsupported`` instead of quietly
+    /// dropping it.
+    public var caseID: String?
 
-    public init(name: String? = nil, preview: Bool = false, timelapse: Bool = false) {
+    /// Makes export options. Every setting is off by default.
+    public init(name: String? = nil, preview: Bool = false, timelapse: Bool = false, caseID: String? = nil) {
         self.name = name
         self.preview = preview
         self.timelapse = timelapse
+        self.caseID = caseID
     }
 }
 
@@ -179,8 +211,16 @@ extension FrigateClient {
     }
 
     /// One export. A missing one throws an error whose ``FrigateError/isNotFound`` is true.
+    ///
+    /// Frigate 0.18.4 answers 500 for an export that is in a case, because it can't encode the case's dates. Then
+    /// this finds the export in ``exports()`` instead, and throws the 500 only when it isn't there.
     public func export(_ id: String) async throws -> Export {
-        try await getFresh("/exports/\(Escape.segment(id))", as: Export.self)
+        do {
+            return try await getFresh("/exports/\(Escape.segment(id))", as: Export.self)
+        } catch let err as FrigateError where err.status == 500 {
+            if let list = try? await exports(), let e = list.first(where: { $0.id == id }) { return e }
+            throw err
+        }
     }
 
     /// The job behind an export started recently. Needs Frigate 0.18 or newer; older servers answer 404.
@@ -205,6 +245,13 @@ extension FrigateClient {
         }
         var body: [String: JSONValue] = ["source": .string(options.preview ? "preview" : "recordings")]
         if let name = options.name, !name.isEmpty { body["name"] = .string(name) }
+        if let caseID = options.caseID, !caseID.isEmpty {
+            // Older servers ignore the field and would file the export under no case.
+            if let v = try? await version(), Self.versionBefore(v, 0, 18) {
+                throw FrigateUnsupported(feature: "export cases")
+            }
+            body["export_case_id"] = .string(caseID)
+        }
         let tail = "/\(try Escape.segment(camera))/start/\(start)/end/\(end)"
         if options.timelapse {
             do {
@@ -296,11 +343,21 @@ extension FrigateClient {
 
     /// Deletes an export and its file. Needs an admin, and Frigate refuses while the file is being written.
     public func deleteExport(_ id: String) async throws {
+        try await deleteExports([id])
+    }
+
+    /// Deletes several exports and their files in one call. Needs an admin.
+    ///
+    /// On Frigate 0.18 it is all or nothing: if one ID is unknown (404) or one export is still being written (400),
+    /// none are deleted. Older servers have no bulk delete, so each export is deleted in turn and the first failure
+    /// stops the rest. Repeated IDs are sent once.
+    public func deleteExports(_ ids: [String]) async throws {
+        let ids = try Self.checkIDs("delete exports", ids)
         do {
-            try await action("POST", "/exports/delete", body: .object(["ids": .array([.string(id)])]))
+            try await action("POST", "/exports/delete", body: .object(["ids": .array(ids.map(JSONValue.string))]))
         } catch FrigateError.api(405, _, _) {
             // Before 0.18 each export had its own DELETE.
-            try await action("DELETE", "/export/\(try Escape.segment(id))")
+            for id in ids { try await action("DELETE", "/export/\(try Escape.segment(id))") }
         }
     }
 

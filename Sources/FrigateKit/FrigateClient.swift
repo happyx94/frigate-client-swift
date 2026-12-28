@@ -119,7 +119,7 @@ public final class FrigateClient: Sendable {
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.6.0"
+    public static let libraryVersion = "0.7.0"
 
     /// How much a call reads into memory by default: 64 MiB. See ``maxResponseSize``.
     public static let defaultMaxResponseSize = 64 << 20
@@ -560,8 +560,10 @@ public final class FrigateClient: Sendable {
 
     /// For endpoints that answer `{"success": bool, "message": "..."}`.
     @discardableResult
-    func action(_ method: String, _ path: String, body: JSONValue? = nil) async throws -> [String: JSONValue] {
-        let (data, _) = try await send(method, path, body: body)
+    func action(_ method: String, _ path: String, query: [(String, String)] = [], body: JSONValue? = nil)
+        async throws -> [String: JSONValue]
+    {
+        let (data, _) = try await send(method, path, query: query, body: body)
         if data.allSatisfy({ " \t\r\n".utf8.contains($0) }) { return [:] }
         let v = try decode(JSONValue.self, data, context: "\(method) \(path)")
         guard case .object(let o) = v else { return [:] }

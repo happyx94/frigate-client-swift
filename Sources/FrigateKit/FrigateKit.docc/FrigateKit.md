@@ -56,6 +56,16 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``ExportFailed``
 - ``ExportTimedOut``
 
+### Export cases
+
+- ``ExportCase``
+- ``ExportsQuery``
+- ``ExportBatchItem``
+- ``ExportBatchOptions``
+- ``ExportBatchResult``
+- ``ExportBatchItemResult``
+- ``FrigateUnsupported``
+
 ### Media
 
 - ``SnapshotOptions``

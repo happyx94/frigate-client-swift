@@ -9,6 +9,8 @@ On port A:
   /api/cross         307 to port B (another origin)
   /api/file/<n>.bin  n bytes, needs "Bearer t.o.k"
   /exports/<n>.mp4   n bytes, needs "Bearer t.o.k"
+  /api/cases/c1/download  a small zip, same auth
+  /api/cases/empty/download  404 "No exports available"
   /api/missing.bin   404 with a JSON message
   /api/sized/<n>     n bytes with Content-Length
   /api/chunked/<n>   n bytes, chunked, no Content-Length
@@ -56,6 +58,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(401, b'{"message":"unauthorized"}')
             n = int(path[len("/exports/"):-4])
             return self.send(200, bytes(i % 251 for i in range(n)), "video/mp4")
+        if port == PORT_A and path == "/api/cases/c1/download":
+            # A zip of the case's exports.
+            if self.headers.get("Authorization") != "Bearer t.o.k":
+                return self.send(401, b'{"message":"unauthorized"}')
+            return self.send(200, b"PK\x03\x04" + bytes(i % 251 for i in range(5000)), "application/zip")
+        if port == PORT_A and path == "/api/cases/empty/download":
+            return self.send(404, b'{"success":false,"message":"No exports available"}')
         if port == PORT_A and path == "/api/missing.bin":
             return self.send(404, b'{"message":"Clip not found"}')
         if port == PORT_A and path.startswith("/api/sized/"):

@@ -242,6 +242,145 @@ final class IntegrationTests: XCTestCase {
         print("passed: exports")
     }
 
+    func testExportCases() async throws {
+        let admin = try FrigateClient(try env("FRIGATE_URL"))
+        let proxy = ProcessInfo.processInfo.environment["FRIGATE_PROXY_SECRET"].map { FrigateClient.ProxyAuth(secret: $0) }
+        let viewer = try FrigateClient(
+            try env("FRIGATE_AUTH_URL"), auth: .login(user: try env("FRIGATE_USER"), password: try env("FRIGATE_PASSWORD")),
+            proxy: proxy)
+        let recs = try await until("two recordings", 180) { () -> [Recording]? in
+            guard let r = try? await viewer.recordings(camera: "test_cam"), r.count >= 2 else { return nil }
+            return r
+        }
+        let (start, end) = (recs[0].startTime, recs[1].endTime)
+        func forbidden<T>(_ body: @autoclosure () async throws -> T, line: UInt = #line) async {
+            await assertThrows(try await body(), line: line) { XCTAssertEqual($0.status, 403, "\($0)", line: line) }
+        }
+        // A FrigateUnsupported (no such route) is a different type, so assertThrows fails on it here.
+        func notFound<T>(_ body: @autoclosure () async throws -> T, line: UInt = #line) async {
+            await assertThrows(try await body(), line: line) { XCTAssertTrue($0.isNotFound, "\($0)", line: line) }
+        }
+        func ids(_ q: ExportsQuery) async throws -> Set<String> { Set(try await viewer.exports(q).map(\.id)) }
+        var cases: [String] = []
+        defer {
+            // Best effort cleanup if a step failed.
+            let left = cases
+            Task { for id in left { try? await admin.deleteExportCase(id, deleteExports: true) } }
+        }
+
+        // Making a case needs an admin; anyone can read them.
+        await forbidden(try await viewer.createExportCase(name: "viewer case"))
+        let kase = try await admin.createExportCase(name: "ci case", description: "made by CI")
+        cases.append(kase.id)
+        XCTAssertFalse(kase.id.isEmpty)
+        XCTAssertEqual(kase.name, "ci case")
+        XCTAssertEqual(kase.description, "made by CI")
+        XCTAssertFalse(kase.createdAt.isZero)
+        let got = try await viewer.exportCase(kase.id)
+        XCTAssertEqual(got.name, "ci case")
+        await notFound(try await viewer.exportCase("no_such_case"))
+        try await admin.updateExportCase(kase.id, name: "ci case renamed")
+        let all = try await viewer.exportCases()
+        XCTAssertTrue(all.contains { $0.id == kase.id && $0.name == "ci case renamed" && $0.description == "made by CI" })
+
+        // An export started straight into the case.
+        let id = try await admin.startExport(
+            camera: "test_cam", start: start, end: end, options: ExportOptions(name: "ci case export", caseID: kase.id))
+        let e = try await viewer.waitForExport(id, interval: 0.5, timeout: 120)
+        XCTAssertEqual(e.caseID, kase.id)
+        do {
+            _ = try await viewer.request("GET", "/exports/\(id)")
+            print("GET /exports/{id} for an export in a case: 200")
+        } catch {
+            print("GET /exports/{id} for an export in a case: \(error)")
+        }
+        let byCase = try await ids(ExportsQuery(caseID: kase.id))
+        XCTAssertEqual(byCase, [id])
+        let unassigned = try await ids(ExportsQuery(caseID: ExportsQuery.unassigned))
+        XCTAssertFalse(unassigned.contains(id))
+        let otherCam = try await ids(ExportsQuery(cameras: ["not_a_cam"]))
+        XCTAssertEqual(otherCam, [])
+        let camAndDates = try await ids(ExportsQuery(cameras: ["test_cam"], after: start - 1, before: end))
+        XCTAssertTrue(camAndDates.contains(id))
+
+        // The thumbnail is served next to the API.
+        if !e.thumbPath.isEmpty {
+            let img = try await viewer.exportThumbnail(e)
+            XCTAssertFalse(img.isEmpty)
+        }
+
+        // A viewer can batch exports into a new case, but not into an existing one.
+        await forbidden(
+            try await viewer.startExports(
+                [ExportBatchItem(camera: "test_cam", start: start, end: end)], options: ExportBatchOptions(caseID: kase.id)))
+        let res = try await viewer.startExports(
+            [
+                ExportBatchItem(camera: "test_cam", start: start, end: end, name: "ci batch 1", clientItemID: "one"),
+                ExportBatchItem(camera: "test_cam", start: Timestamp(1000), end: Timestamp(1030), clientItemID: "empty"),
+                ExportBatchItem(camera: "test_cam", start: start, end: end, name: "ci batch 2", clientItemID: "two"),
+            ], options: ExportBatchOptions(newCaseName: "ci batch case"))
+        let batchCase = try XCTUnwrap(res.caseID)
+        cases.append(batchCase)
+        XCTAssertEqual(res.exportIDs.count, 2)
+        XCTAssertEqual(res.results.count, 3)
+        guard res.exportIDs.count == 2, res.results.count == 3 else { return }
+        XCTAssertTrue(res.results[0].success)
+        XCTAssertEqual(res.results[0].clientItemID, "one")
+        XCTAssertFalse(res.results[1].success)
+        XCTAssertEqual(res.results[1].itemIndex, 1)
+        XCTAssertFalse(res.results[1].error?.isEmpty ?? true)
+        XCTAssertTrue(res.results[2].success)
+        XCTAssertEqual(res.results[2].clientItemID, "two")
+        _ = try await viewer.exportJobs()
+        for x in res.exportIDs {
+            let b = try await viewer.waitForExport(x, interval: 0.5, timeout: 120)
+            XCTAssertEqual(b.caseID, batchCase)
+        }
+        let inBatch = try await ids(ExportsQuery(caseID: batchCase))
+        XCTAssertEqual(inBatch.count, 2)
+
+        // The case downloads as one zip.
+        let zip = FileManager.default.temporaryDirectory.appendingPathComponent("fc-\(UUID().uuidString).zip")
+        defer { try? FileManager.default.removeItem(at: zip) }
+        try await viewer.downloadExportCaseArchive(batchCase, to: zip)
+        let handle = try FileHandle(forReadingFrom: zip)
+        let head = handle.readData(ofLength: 4)
+        try? handle.close()
+        XCTAssertEqual(head, Data([0x50, 0x4b, 3, 4]))
+
+        // Moving exports between cases needs an admin.
+        let first = res.exportIDs[0]
+        await forbidden(try await viewer.assignExports([first], to: kase.id))
+        try await admin.assignExports([first], to: kase.id)
+        let afterAssign = try await ids(ExportsQuery(caseID: kase.id))
+        XCTAssertEqual(afterAssign, [id, first])
+        try await admin.unassignExports([first])
+        let afterUnassign = try await ids(ExportsQuery(caseID: ExportsQuery.unassigned))
+        XCTAssertTrue(afterUnassign.contains(first))
+        await notFound(try await admin.assignExports([first], to: "no_such_case"))
+
+        // Deleting a case keeps its exports unless asked; they end up in no case.
+        try await admin.deleteExportCase(batchCase)
+        await notFound(try await viewer.exportCase(batchCase))
+        let kept = try await viewer.export(res.exportIDs[1])
+        XCTAssertNil(kept.caseID)
+        let orphans = try await ids(ExportsQuery(caseID: ExportsQuery.unassigned))
+        XCTAssertTrue(orphans.contains(res.exportIDs[1]))
+
+        // Bulk delete is all or nothing.
+        await forbidden(try await viewer.deleteExports(res.exportIDs))
+        await notFound(try await admin.deleteExports([first, "no_such_export"]))
+        _ = try await viewer.export(first)
+        try await admin.deleteExports(res.exportIDs)
+        for x in res.exportIDs { await notFound(try await viewer.export(x)) }
+
+        // Deleting a case with deleteExports takes its exports too.
+        try await admin.deleteExportCase(kase.id, deleteExports: true)
+        cases = []
+        await notFound(try await viewer.export(id))
+        print("passed: export cases")
+    }
+
     func testAuthPort() async throws {
         let url = try env("FRIGATE_AUTH_URL")
         let user = try env("FRIGATE_USER")

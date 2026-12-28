@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.6.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.7.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -85,6 +85,7 @@ websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for exam
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
 | Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `exportVideoURL`, `downloadExport` |
+| Export cases (Frigate 0.18+) | `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase`, `assignExports`, `startExports`, `deleteExports`, `exportJobs`, `exportThumbnail`, `downloadExportCaseArchive` |
 | Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
 | Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |
@@ -114,6 +115,32 @@ try await frigate.deleteExport(id)  // renaming and deleting need an admin
 
 `waitForExport` stops when its task is cancelled. Export reads skip the 5 second cache Frigate's nginx keeps for
 API reads, so a rename shows up right away.
+
+### Export cases
+
+Frigate 0.18 can group exports into cases, start many exports in one call and delete or move them in bulk.
+
+```swift
+let res = try await frigate.startExports([
+    ExportBatchItem(camera: "front_door", start: t1, end: t2, name: "Arrives"),
+    ExportBatchItem(camera: "driveway", start: t3, end: t4, name: "Leaves"),
+], options: ExportBatchOptions(newCaseName: "Package drop"))
+for id in res.exportIDs { _ = try await frigate.waitForExport(id, timeout: 300) }
+if let caseID = res.caseID {
+    try await frigate.downloadExportCaseArchive(caseID, to: URL(fileURLWithPath: "package-drop.zip"))
+    let inCase = try await frigate.exports(ExportsQuery(caseID: caseID))
+}
+```
+
+`exportCases`, `exportCase`, `createExportCase`, `updateExportCase` and `deleteExportCase` manage cases,
+`assignExports` moves exports in or out of one, `deleteExports` deletes several at once, `exportJobs` lists queued
+and running exports and `exportThumbnail` fetches an export's preview image. Changing cases and deleting need an
+admin, and so does filing into an existing case; any user can start a batch into a new case. On older servers the
+case, batch and job calls throw `FrigateUnsupported`. `deleteExports` deletes one export at a time there,
+`exports(_:)` filters on the client and `exportThumbnail` works on any version.
+
+Frigate 0.18.4 answers 500 to `GET /exports/{id}` for an export that is in a case, because it can't encode the
+case's dates. `export` and `waitForExport` then find the export in the list instead.
 
 ## Errors
 

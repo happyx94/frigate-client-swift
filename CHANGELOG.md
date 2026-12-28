@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.0 (2026-12-28)
+
+Added (Frigate 0.18):
+
+- Export cases: `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase` (optionally
+  with its exports), `assignExports(_:to:)` and `unassignExports`, plus `exportCaseArchiveURL` and
+  `downloadExportCaseArchive(_:to:)` for a zip of every finished export in a case. `Export.caseID` and
+  `ExportOptions.caseID` start an export straight into a case.
+- `startExports(_:options:)` queues up to 50 exports in one call, each with its own camera and range, optionally into
+  a new or existing case, and returns a result per item.
+- `exports(_:)` takes an `ExportsQuery` to filter by case (or no case), cameras and date. Older servers ignore the
+  filters, so it also filters on the client.
+- `deleteExports` deletes several exports at once; on 0.18 it is all or nothing. Older servers get one DELETE per
+  export. `deleteExport` now goes through it.
+- `exportJobs` lists queued and running exports. `ExportJob` gains `jobType`, `caseID`, `requestStart` and
+  `requestEnd`.
+- `exportThumbnail` and `exportThumbnailURL` for an export's preview image.
+- On older servers the 0.18 calls throw the new `FrigateUnsupported` instead of a bare 404 or 405. It is a separate
+  type so existing `switch` statements over `FrigateError` keep compiling.
+
+Fixed:
+
+- `export` and `waitForExport` work around Frigate 0.18.4 answering 500 for an export in a case by finding it in the
+  list.
+
+CI:
+
+- The real-Frigate job makes cases, starts a batch, moves, downloads and bulk deletes exports.
+
 ## 0.6.0 (2026-12-28)
 
 Added:

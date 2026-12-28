@@ -70,6 +70,25 @@ final class LiveServerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: dest), Data((0..<200_000).map { UInt8($0 % 251) }))
         let anon = try FrigateClient(try server())
         await assertThrows(try await anon.downloadExport(e, to: dest)) { XCTAssertTrue($0.isUnauthorized) }
+
+        // A case's zip streams to disk too, past the response cap.
+        let zip = dir.appendingPathComponent("case.zip")
+        try await c.downloadExportCaseArchive("c1", to: zip)
+        let bytes = try Data(contentsOf: zip)
+        XCTAssertEqual(bytes.count, 5004)
+        XCTAssertEqual(bytes.prefix(4), Data([0x50, 0x4b, 3, 4]))
+        await assertThrows(try await anon.downloadExportCaseArchive("c1", to: zip)) { XCTAssertTrue($0.isUnauthorized) }
+        // Frigate's own 404 stays a 404; a server without the route gets FrigateUnsupported.
+        await assertThrows(try await c.downloadExportCaseArchive("empty", to: zip)) {
+            XCTAssertTrue($0.isNotFound)
+            XCTAssertTrue($0.description.contains("No exports available"), $0.description)
+        }
+        do {
+            try await c.downloadExportCaseArchive("old", to: zip)
+            XCTFail("no error")
+        } catch let e as FrigateUnsupported {
+            XCTAssertEqual(e.underlying?.status, 404)
+        }
     }
 
     func testResponseCap() async throws {

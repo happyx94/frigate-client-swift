@@ -55,6 +55,25 @@
 - ``exportVideoURL(_:)``
 - ``downloadExport(_:to:)``
 
+### Export cases
+
+- ``exports(_:)``
+- ``exportCases()``
+- ``exportCase(_:)``
+- ``createExportCase(name:description:)``
+- ``updateExportCase(_:name:description:)``
+- ``deleteExportCase(_:deleteExports:)``
+- ``assignExports(_:to:)``
+- ``unassignExports(_:)``
+- ``startExports(_:options:)``
+- ``maxBatchExports``
+- ``deleteExports(_:)``
+- ``exportJobs()``
+- ``exportThumbnail(_:)``
+- ``exportThumbnailURL(_:)``
+- ``exportCaseArchiveURL(_:)``
+- ``downloadExportCaseArchive(_:to:)``
+
 ### Media
 
 - ``eventSnapshot(_:options:)``
