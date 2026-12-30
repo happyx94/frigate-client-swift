@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0 (2026-12-29)
+
+Added:
+
+- `reviewSummary(_:)` returns alert and detection counts, reviewed and total, for the last 24 hours and for each day
+  with review items, newest day first. Filters by cameras, labels and zones and takes a time zone. Frigate applies
+  zones and audio labels to the 24 hour counts only. Null sums come back as 0, and `unreviewedAlerts` and
+  `unreviewedDetections` do the subtraction.
+- `timeline(_:)` lists what happened to tracked objects and manual events, oldest first, by camera or by object ID
+  (`TimelineEntry`, `TimelineClass`, `TimelineQuery`). Frigate applies `limit` after sorting, so without IDs it
+  returns the oldest entries.
+- `labels(camera:)`, `subLabels(splitJoined:)` and `recognizedLicensePlates(splitJoined:)` list the values in use,
+  for filter menus. `splitJoined` splits names Frigate stores joined, like `Alice, Bob`.
+- `setRecognizedLicensePlate(_:to:score:)` sets or clears an object's plate, like `setSubLabel` does for names. A
+  score outside 0 to 1 throws before sending.
+- `deleteReviews(_:)` deletes review items for every user and the recordings that overlap them. Needs an admin.
+- The plate calls throw `FrigateUnsupported` with `minimumVersion` 0.16 on older servers.
+
+CI:
+
+- The real-Frigate job covers the new calls.
+
 ## 0.7.1 (2026-12-28)
 
 - Redirects with a relative `Location` now resolve against the URL that sent them. On Linux and Android,

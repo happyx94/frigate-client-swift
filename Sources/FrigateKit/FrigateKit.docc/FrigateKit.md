@@ -33,6 +33,9 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``EventsQuery``
 - ``ManualEventOptions``
 - ``Attribute``
+- ``TimelineEntry``
+- ``TimelineClass``
+- ``TimelineQuery``
 
 ### Review
 
@@ -40,6 +43,10 @@ Unofficial. Not affiliated with Frigate or its authors.
 - ``ReviewData``
 - ``ReviewsQuery``
 - ``Severity``
+- ``ReviewSummary``
+- ``ReviewSummaryDay``
+- ``ReviewCounts``
+- ``ReviewSummaryQuery``
 
 ### Recordings
 

@@ -182,8 +182,8 @@ public struct BatchExportItemResult: Sendable, Equatable, Decodable {
     }
 }
 
-/// The server is older than Frigate 0.18 and has no route for the call: export cases, batch exports, export jobs or
-/// moving exports between cases.
+/// The server is too old to have a route for the call: export cases, batch exports, export jobs or moving exports
+/// between cases (Frigate 0.18), or recognized license plates (Frigate 0.16).
 ///
 /// Thrown instead of the bare 404 or 405 an older server answers. A 404 that Frigate sends with its own message, such
 /// as an unknown case ID, stays a ``FrigateError``.
@@ -224,11 +224,13 @@ extension FrigateClient {
     }
 
     @discardableResult
-    func orUnsupported<T>(_ feature: String, _ body: () async throws -> T) async throws -> T {
+    func orUnsupported<T>(_ feature: String, since minimumVersion: String = "0.18", _ body: () async throws -> T)
+        async throws -> T
+    {
         do {
             return try await body()
         } catch let e as FrigateError where Self.missingRoute(e) {
-            throw FrigateUnsupported(feature: feature, underlying: e)
+            throw FrigateUnsupported(feature: feature, minimumVersion: minimumVersion, underlying: e)
         }
     }
 

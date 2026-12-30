@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.7.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -81,8 +81,9 @@ websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for exam
 
 | Area | Calls |
 | --- | --- |
-| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent` |
-| Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed` |
+| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setRecognizedLicensePlate` (Frigate 0.16+), `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent`, `timeline` |
+| Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed`, `reviewSummary`, `deleteReviews` (admin; deletes the recordings in them too) |
+| Filter values | `labels`, `subLabels`, `recognizedLicensePlates` (Frigate 0.16+) |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
 | Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `deleteExports`, `exportVideoURL`, `downloadExport`, `exportThumbnail`, `exportThumbnailURL` |
 | Export cases (Frigate 0.18+) | `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase`, `assignExports`, `unassignExports`, `exports(_:)`, `startExports`, `exportJobs`, `exportCaseArchiveURL`, `downloadExportCaseArchive` |
@@ -96,6 +97,22 @@ decoding. `Severity` works the same way: a value this version doesn't know keeps
 
 Review marks are per user. Frigate queues its database writes, so a mark can take a few seconds to show up in
 `reviews`.
+
+Unreviewed alerts in the last 24 hours, and the story of one object:
+
+```swift
+let summary = try await frigate.reviewSummary(ReviewSummaryQuery(cameras: ["front_door"]))
+print(summary.last24Hours.unreviewedAlerts)
+
+if let first = people.first {
+    for t in try await frigate.timeline(TimelineQuery(sourceIDs: [first.id])) {
+        print(t.timestamp.date ?? .distantPast, t.classType, t.zones)
+    }
+}
+```
+
+`deleteReviews` deletes the review items for every user and also the recording segments that overlap them, video
+files included. It can't be undone. `markReviewed` is the per-user way to clear the list.
 
 Clips can be large. `download(_:to:)` streams one to a file with the client's auth:
 

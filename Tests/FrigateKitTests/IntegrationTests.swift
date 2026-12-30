@@ -109,6 +109,56 @@ final class IntegrationTests: XCTestCase {
         print("passed: manual event lifecycle, \(reviews.count) review items")
     }
 
+    func testLookupsTimelineAndReviewSummary() async throws {
+        let c = try FrigateClient(try env("FRIGATE_URL"))
+        let id = try await c.createEvent(
+            camera: "test_cam", label: "package", options: ManualEventOptions(subLabel: "Carol, Dave", duration: 5))
+        _ = try await until("label", 30) { try? await c.labels().contains("package") == true ? true : nil }
+        let onCam = try await c.labels(camera: "test_cam")
+        XCTAssertTrue(onCam.contains("package"))
+        await assertThrows(try await c.labels(camera: "no_such_cam")) { XCTAssertEqual($0.status, 403) }
+        _ = try await until("sub label", 30) { try? await c.subLabels().contains("Carol, Dave") == true ? true : nil }
+        let split = try await c.subLabels(splitJoined: true)
+        XCTAssertTrue(split.contains("Carol") && split.contains("Dave"), "\(split)")
+        _ = try await c.recognizedLicensePlates()
+
+        let entries = try await until("timeline", 30) { () -> [TimelineEntry]? in
+            guard let t = try? await c.timeline(TimelineQuery(sourceIDs: [id])), !t.isEmpty else { return nil }
+            return t
+        }
+        XCTAssertEqual(entries[0].sourceID, id)
+        XCTAssertEqual(entries[0].camera, "test_cam")
+        XCTAssertEqual(entries[0].source, "api")
+        XCTAssertEqual(entries[0].classType, .external)
+        XCTAssertEqual(entries[0].label, "package")
+        XCTAssertGreaterThan(entries[0].timestamp.seconds, 1.6e9)
+        let few = try await c.timeline(TimelineQuery(camera: "test_cam", limit: 5))
+        XCTAssertLessThanOrEqual(few.count, 5)
+        let other = try await c.timeline(TimelineQuery(camera: "no_such_cam"))
+        XCTAssertTrue(other.isEmpty)
+
+        try await c.setRecognizedLicensePlate(id, to: "ABC123", score: 0.9)
+        try await c.setRecognizedLicensePlate(id, to: "")
+        await assertThrows(try await c.setRecognizedLicensePlate("1.0-nosuchevent", to: "ABC123")) {
+            XCTAssertTrue($0.isNotFound)
+        }
+
+        let summary = try await c.reviewSummary(ReviewSummaryQuery(cameras: ["test_cam"], timeZone: "America/Chicago"))
+        XCTAssertGreaterThanOrEqual(summary.last24Hours.totalAlerts, summary.last24Hours.reviewedAlerts)
+        for d in summary.days { XCTAssertTrue(ReviewSummary.isDay(d.day), d.day) }
+        let none = try await c.reviewSummary(ReviewSummaryQuery(cameras: ["no_such_cam"]))
+        XCTAssertTrue(none.days.isEmpty)
+        XCTAssertEqual(none.last24Hours.totalAlerts, 0)
+
+        // Unknown IDs are ignored, so this checks the route and the admin role without deleting anything.
+        try await c.deleteReviews(["1.0-nosuchreview"])
+        await assertThrows(try await c.deleteReviews([]))
+
+        try? await c.endEvent(id)
+        try await c.deleteEvent(id)
+        print("passed: lookups, timeline and review summary, \(entries.count) timeline entries, \(summary.days.count) days")
+    }
+
     func testRecordings() async throws {
         let c = try FrigateClient(try env("FRIGATE_URL"))
         // The test camera records 10 second segments; wait for a few to land.

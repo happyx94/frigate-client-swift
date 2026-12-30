@@ -67,6 +67,29 @@ extension FrigateClient {
         return id
     }
 
+    /// Sets the recognized license plate of a tracked object, with an optional score above 0 and up to 1. An empty
+    /// plate clears both. Needs an admin. Frigate applies it in the background, so ``event(_:)`` can show the old
+    /// plate for a moment. Throws ``FrigateUnsupported`` on servers older than Frigate 0.16.
+    public func setRecognizedLicensePlate(_ id: String, to plate: String, score: Double? = nil) async throws {
+        var body: [String: JSONValue] = ["recognizedLicensePlate": .string(plate)]
+        if let score, !plate.isEmpty {
+            guard score.isFinite, score > 0, score <= 1 else {
+                throw FrigateError.invalidArgument("license plate score must be above 0 and at most 1")
+            }
+            body["recognizedLicensePlateScore"] = .number(score)
+        }
+        let path = "/events/\(try Escape.segment(id))/recognized_license_plate"
+        try await orUnsupported("recognized license plates", since: "0.16") {
+            try await action("POST", path, body: .object(body))
+        }
+    }
+
+    /// What happened to tracked objects and manual events, oldest first: first seen, entered a zone, stopped, moved
+    /// again, got an attribute, gone. Pass ``TimelineQuery/sourceIDs`` for the story of specific objects.
+    public func timeline(_ query: TimelineQuery = TimelineQuery()) async throws -> [TimelineEntry] {
+        try await getJSON("/timeline", query: query.queryItems, as: [TimelineEntry]?.self) ?? []
+    }
+
     /// Ends a manual event, now or at `time`.
     public func endEvent(_ id: String, at time: Timestamp? = nil) async throws {
         let end: JSONValue = time.map { .number($0.seconds) } ?? .null
@@ -101,6 +124,26 @@ extension FrigateClient {
     /// Marks review items as not reviewed.
     public func markUnreviewed(_ ids: [String]) async throws {
         try await setReviewed(ids, false)
+    }
+
+    /// Alert and detection counts for the last 24 hours and for each day that has review items, newest day first.
+    /// The reviewed counts are for the current user.
+    ///
+    /// When none of ``ReviewSummaryQuery/cameras`` exist or are allowed, Frigate sends an empty answer and this
+    /// returns zero counts and no days.
+    public func reviewSummary(_ query: ReviewSummaryQuery = ReviewSummaryQuery()) async throws -> ReviewSummary {
+        try await getJSON("/review/summary", query: query.queryItems)
+    }
+
+    /// Deletes review items for every user, and with them the recording segments that overlap each item, video files
+    /// included. Needs an admin. The tracked objects inside stay. Unknown IDs are ignored.
+    ///
+    /// This can't be undone. To hide items from one user's list, use ``markReviewed(_:)`` instead.
+    public func deleteReviews(_ ids: [String]) async throws {
+        if ids.isEmpty || ids.contains(where: \.isEmpty) {
+            throw FrigateError.invalidArgument("no review IDs given, or an empty one")
+        }
+        try await action("POST", "/reviews/delete", body: .object(["ids": .array(ids.map(JSONValue.string))]))
     }
 
     private func setReviewed(_ ids: [String], _ reviewed: Bool) async throws {
@@ -296,6 +339,38 @@ extension FrigateClient {
             try? fm.removeItem(at: staged)
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path, "errno": code])
         }
+    }
+}
+
+// MARK: Filter values
+
+extension FrigateClient {
+    /// Labels that have tracked objects, on one camera or on all of them, sorted. A camera that doesn't exist or
+    /// isn't allowed for the user throws a 403 error.
+    public func labels(camera: String? = nil) async throws -> [String] {
+        var query: [(String, String)] = []
+        if let camera, !camera.isEmpty { query.append(("camera", camera)) }
+        return try await stringList("/labels", query: query)
+    }
+
+    /// Sub labels in use, sorted. Frigate stores several names on one object joined, as `Alice, Bob`;
+    /// `splitJoined` lists each name on its own instead.
+    public func subLabels(splitJoined: Bool = false) async throws -> [String] {
+        try await stringList("/sub_labels", query: splitJoined ? [("split_joined", "1")] : [])
+    }
+
+    /// Recognized license plates in use, sorted. `splitJoined` works as in ``subLabels(splitJoined:)``. Throws
+    /// ``FrigateUnsupported`` on servers older than Frigate 0.16.
+    public func recognizedLicensePlates(splitJoined: Bool = false) async throws -> [String] {
+        try await orUnsupported("recognized license plates", since: "0.16") {
+            try await stringList("/recognized_license_plates", query: splitJoined ? [("split_joined", "1")] : [])
+        }
+    }
+
+    /// A JSON list of strings. Other entries, such as a null, are dropped.
+    private func stringList(_ path: String, query: [(String, String)]) async throws -> [String] {
+        let list = try await getJSON(path, query: query, as: [JSONValue]?.self)
+        return (list ?? []).compactMap(\.stringValue)
     }
 }
 

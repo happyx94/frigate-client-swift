@@ -119,7 +119,7 @@ public final class FrigateClient: Sendable {
     public static let defaultCookieName = "frigate_token"
 
     /// This library's version. Not to be confused with ``version()``, which asks the server for Frigate's.
-    public static let libraryVersion = "0.7.1"
+    public static let libraryVersion = "0.8.0"
 
     /// How much a call reads into memory by default: 64 MiB. See ``maxResponseSize``.
     public static let defaultMaxResponseSize = 64 << 20

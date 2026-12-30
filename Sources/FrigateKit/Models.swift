@@ -239,6 +239,160 @@ public struct ReviewData: Sendable, Equatable, Decodable {
     }
 }
 
+/// Alert and detection counts from ``FrigateClient/reviewSummary(_:)``. The reviewed counts are for the current user.
+public struct ReviewCounts: Sendable, Equatable, Decodable {
+    public var reviewedAlerts: Int
+    public var reviewedDetections: Int
+    public var totalAlerts: Int
+    public var totalDetections: Int
+    /// Fields not listed above.
+    public var extra: [String: JSONValue]
+
+    /// Alerts the current user hasn't reviewed yet.
+    public var unreviewedAlerts: Int { max(0, totalAlerts - reviewedAlerts) }
+
+    /// Detections the current user hasn't reviewed yet.
+    public var unreviewedDetections: Int { max(0, totalDetections - reviewedDetections) }
+
+    static let keys: Set<String> = ["reviewed_alert", "reviewed_detection", "total_alert", "total_detection"]
+
+    /// Frigate sends null sums when nothing matched, so null, missing or odd values count as zero.
+    init(_ o: [String: JSONValue], ignoring other: Set<String> = []) {
+        func count(_ key: String) -> Int {
+            switch o[key] {
+            case .number(let n)? where n.isFinite && abs(n) < 1e15: return Int(n)
+            case .string(let s)?: return Int(s.trimmingCharacters(in: .whitespaces)) ?? 0
+            default: return 0
+            }
+        }
+        reviewedAlerts = count("reviewed_alert")
+        reviewedDetections = count("reviewed_detection")
+        totalAlerts = count("total_alert")
+        totalDetections = count("total_detection")
+        extra = o.filter { !Self.keys.contains($0.key) && !other.contains($0.key) }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        self.init(try JSONValue(from: decoder).objectValue ?? [:])
+    }
+}
+
+/// One day from ``FrigateClient/reviewSummary(_:)``.
+public struct ReviewSummaryDay: Sendable, Equatable, Identifiable {
+    /// `YYYY-MM-DD` in the requested time zone.
+    public var day: String
+    public var counts: ReviewCounts
+
+    /// Same as ``day``.
+    public var id: String { day }
+}
+
+/// What ``FrigateClient/reviewSummary(_:)`` returns.
+public struct ReviewSummary: Sendable, Equatable, Decodable {
+    /// The last 24 hours, counted from now.
+    public var last24Hours: ReviewCounts
+    /// Each day that has review items, newest first.
+    public var days: [ReviewSummaryDay]
+
+    public init(from decoder: any Decoder) throws {
+        let o = try JSONValue(from: decoder).objectValue ?? [:]
+        last24Hours = ReviewCounts(o["last24Hours"]?.objectValue ?? [:])
+        days = o.compactMap { key, value in
+            guard Self.isDay(key) else { return nil }
+            return ReviewSummaryDay(day: key, counts: ReviewCounts(value.objectValue ?? [:], ignoring: ["day"]))
+        }.sorted { $0.day > $1.day }
+    }
+
+    static func isDay(_ s: String) -> Bool {
+        let u = Array(s.utf8)
+        guard u.count == 10, u[4] == UInt8(ascii: "-"), u[7] == UInt8(ascii: "-") else { return false }
+        return u.enumerated().allSatisfy { i, b in i == 4 || i == 7 || (48...57).contains(b) }
+    }
+}
+
+/// What a ``TimelineEntry`` records.
+///
+/// Values this version doesn't know are kept as they came, like ``Severity``.
+public struct TimelineClass: RawRepresentable, Sendable, Hashable, Codable, ExpressibleByStringLiteral,
+    CustomStringConvertible
+{
+    public let rawValue: String
+
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(stringLiteral value: String) { rawValue = value }
+
+    /// The object was first seen.
+    public static let visible = TimelineClass(rawValue: "visible")
+    /// The object entered one or more zones; `data["zones"]` lists them.
+    public static let enteredZone = TimelineClass(rawValue: "entered_zone")
+    /// The object started moving again.
+    public static let active = TimelineClass(rawValue: "active")
+    /// The object stopped moving.
+    public static let stationary = TimelineClass(rawValue: "stationary")
+    /// An attribute such as a face or a plate was seen; `data["attribute"]` names it.
+    public static let attribute = TimelineClass(rawValue: "attribute")
+    /// The object left.
+    public static let gone = TimelineClass(rawValue: "gone")
+    /// An audio event.
+    public static let heard = TimelineClass(rawValue: "heard")
+    /// A manual event made through the API.
+    public static let external = TimelineClass(rawValue: "external")
+
+    /// The values this version knows about.
+    public static let known: Set<TimelineClass> = [
+        .visible, .enteredZone, .active, .stationary, .attribute, .gone, .heard, .external,
+    ]
+
+    /// True for the values listed above.
+    public var isKnown: Bool { Self.known.contains(self) }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        rawValue = c.decodeNil() ? "" : try c.decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// One entry from ``FrigateClient/timeline(_:)``: something that happened to a tracked object or manual event.
+public struct TimelineEntry: Sendable, Equatable, Decodable {
+    public var timestamp: Timestamp
+    public var camera: String
+    /// `tracked_object`, `audio` or `api` (manual events).
+    public var source: String
+    /// The tracked object or event ID.
+    public var sourceID: String
+    public var classType: TimelineClass
+    /// What Frigate stored with the entry, depending on ``classType``: `label`, `sub_label`, `box` and `region`
+    /// (relative to the frame), `score`, `zones`, `attribute`.
+    public var data: [String: JSONValue]
+    /// Fields not listed above.
+    public var extra: [String: JSONValue]
+
+    /// `data["label"]`, such as `person`.
+    public var label: String? { data["label"]?.stringValue }
+
+    /// `data["zones"]`, set on ``TimelineClass/enteredZone`` entries.
+    public var zones: [String] { data["zones"]?.arrayValue?.compactMap(\.stringValue) ?? [] }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        timestamp = try c.value("timestamp", or: Timestamp(0))
+        camera = try c.value("camera", or: "")
+        source = try c.value("source", or: "")
+        sourceID = try c.value("source_id", or: "")
+        classType = try c.value("class_type", or: TimelineClass(rawValue: ""))
+        data = (try c.optional("data") as JSONValue?)?.objectValue ?? [:]
+        extra = try c.extras(["timestamp", "camera", "source", "source_id", "class_type", "data"])
+    }
+}
+
 /// One recorded segment, usually about ten seconds long.
 public struct Recording: Sendable, Equatable, Identifiable, Decodable {
     public var id: String

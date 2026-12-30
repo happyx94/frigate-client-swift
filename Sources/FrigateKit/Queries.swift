@@ -106,6 +106,59 @@ public struct ReviewsQuery: Sendable, Equatable {
     }
 }
 
+/// Filters for ``FrigateClient/reviewSummary(_:)``. Empty lists mean no filter.
+public struct ReviewSummaryQuery: Sendable, Equatable {
+    public var cameras: [String] = []
+    /// Audio labels count only in ``ReviewSummary/last24Hours``.
+    public var labels: [String] = []
+    /// Frigate applies zones to ``ReviewSummary/last24Hours`` only, not to the days.
+    public var zones: [String] = []
+    /// IANA name such as `America/Chicago` for where days begin. Nil means UTC.
+    public var timeZone: String?
+
+    public init(cameras: [String] = [], labels: [String] = [], zones: [String] = [], timeZone: String? = nil) {
+        self.cameras = cameras
+        self.labels = labels
+        self.zones = zones
+        self.timeZone = timeZone
+    }
+
+    var queryItems: [(String, String)] {
+        var q: [(String, String)] = []
+        q.list("cameras", cameras)
+        q.list("labels", labels)
+        q.list("zones", zones)
+        let tz = timeZone?.trimmingCharacters(in: .whitespaces) ?? ""
+        q.append(("timezone", tz.isEmpty ? "utc" : tz))
+        return q
+    }
+}
+
+/// Filters for ``FrigateClient/timeline(_:)``.
+public struct TimelineQuery: Sendable, Equatable {
+    /// One camera. Nil or empty means all cameras. An unknown camera gives an empty list.
+    public var camera: String?
+    /// Tracked object or manual event IDs.
+    public var sourceIDs: [String] = []
+    /// At most this many. Frigate's default is 100. Frigate sorts oldest first before applying it, so without
+    /// `sourceIDs` you get the oldest entries it has.
+    public var limit: Int?
+
+    public init(camera: String? = nil, sourceIDs: [String] = [], limit: Int? = nil) {
+        self.camera = camera
+        self.sourceIDs = sourceIDs
+        self.limit = limit
+    }
+
+    var queryItems: [(String, String)] {
+        var q: [(String, String)] = []
+        if let camera, !camera.isEmpty { q.append(("camera", camera)) }
+        q.list("source_id", sourceIDs.filter { !$0.isEmpty })
+        if let limit, limit > 0 { q.append(("limit", String(limit))) }
+        return q
+    }
+}
+
 /// Options for snapshot and latest-frame images. Nil leaves Frigate's default.
 public struct SnapshotOptions: Sendable, Equatable {
     /// Draw the bounding box.

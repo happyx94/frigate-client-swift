@@ -22,10 +22,12 @@
 - ``createEvent(camera:label:options:)``
 - ``endEvent(_:at:)``
 - ``setSubLabel(_:to:score:)``
+- ``setRecognizedLicensePlate(_:to:score:)``
 - ``setDescription(_:to:)``
 - ``retainEvent(_:)``
 - ``unretainEvent(_:)``
 - ``deleteEvent(_:)``
+- ``timeline(_:)``
 
 ### Review
 
@@ -34,6 +36,14 @@
 - ``review(forEvent:)``
 - ``markReviewed(_:)``
 - ``markUnreviewed(_:)``
+- ``reviewSummary(_:)``
+- ``deleteReviews(_:)``
+
+### Filter values
+
+- ``labels(camera:)``
+- ``subLabels(splitJoined:)``
+- ``recognizedLicensePlates(splitJoined:)``
 
 ### Recordings
 
