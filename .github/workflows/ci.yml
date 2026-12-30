@@ -59,6 +59,25 @@ jobs:
             grep -qE "Test Case '.*$t.*' passed" test.log || { echo "missing pass: $t"; exit 1; }
           done
 
+  examples:
+    name: Examples (Swift ${{ matrix.swift }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:${{ matrix.swift }}
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.0", "6.4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The examples use the released library, as someone copying them would.
+      - name: Build (release, warnings as errors)
+        run: swift build --package-path Examples -c release -Xswiftc -warnings-as-errors
+      - name: Test
+        run: swift test --package-path Examples
+
   docs:
     name: Docs (DocC, warnings as errors)
     runs-on: ubuntu-latest

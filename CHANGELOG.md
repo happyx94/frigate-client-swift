@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Added:
+
+- `Examples/`: two runnable programs, `alerts-to-ntfy` (an ntfy push with the snapshot for each new alert) and
+  `save-alert-clips` (saves finished alert clips from cron). They are a separate package, so the library gets no
+  new targets.
+
 ## 0.8.1 (2026-12-29)
 
 Fixed:

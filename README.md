@@ -161,6 +161,26 @@ case, batch and job calls throw `FrigateUnsupported`. `deleteExports` deletes on
 Frigate 0.18.4 answers 500 to `GET /exports/{id}` for an export that is in a case, because it can't encode the
 case's dates. `export` and `waitForExport` then find the export in the list instead.
 
+## Examples
+
+Two small programs in [Examples](Examples), a separate package that uses the released library:
+
+- [alerts-to-ntfy](Examples/Sources/alerts-to-ntfy/main.swift) sends an [ntfy](https://ntfy.sh) push for each new
+  alert, with the snapshot attached. Set `FRIGATE_PUBLIC_URL` and tapping it opens the alert in Frigate. If ntfy
+  refuses the picture, the text goes out alone. It polls (every 15 seconds by default), so it needs no MQTT broker.
+- [save-alert-clips](Examples/Sources/save-alert-clips/main.swift) saves the MP4 of each finished alert to a folder
+  and skips files already there, so it can run from cron. It waits until an alert has been over for 2 minutes, so
+  clips aren't cut short. Clips are cut from the camera's recordings, so this works on Frigate versions without
+  the 0.18 review clip route. `--mark-reviewed` marks each saved alert as reviewed.
+
+```sh
+FRIGATE_URL=http://frigate.local:5000 NTFY_URL=https://ntfy.sh/my-cameras swift run --package-path Examples alerts-to-ntfy
+FRIGATE_URL=http://frigate.local:5000 swift run --package-path Examples save-alert-clips ./clips
+```
+
+For the authenticated port (8971) set `FRIGATE_USER` and `FRIGATE_PASSWORD`. URLSession won't accept the
+self-signed certificate Frigate makes, so give Frigate a real one, or use port 5000 on a network you trust.
+
 ## Errors
 
 Non-2xx answers throw `FrigateError.api(status:message:body:)` with Frigate's message when it sent one, so
