@@ -112,6 +112,72 @@ final class SaveAlertClipsTests: XCTestCase {
         XCTAssertEqual(res.exitCode, 0)
     }
 
+    /// The exact recordings clip path for an alert. URL.path is decoded, so a camera with a space shows up as a space.
+    func clipPath(_ camera: String, _ start: Double, _ end: Double) -> String {
+        "/api/\(camera)/start/\(Timestamp(start))/end/\(Timestamp(end))/clip.mp4"
+    }
+
+    /// Frigate 0.15 and 0.16 send an empty 200 when nothing was recorded, 0.14 a 500 with "Could not create clip".
+    /// Both are no recording; any other 500 still fails. The fake only answers the exact clip paths it expects, so a
+    /// path or time format bug fails the run instead of passing as no recording.
+    func testOlderFrigateEmptyRangeIsNoRecording() async throws {
+        let t = now.timeIntervalSince1970
+        let expected: [String: (Int, Data)] = [
+            clipPath("front_door", t - 900, t - 890): (200, Data()),
+            clipPath("front_door", t - 800, t - 790):
+                (500, Data(#"{"success":false,"message":"Could not create clip from recordings"}"#.utf8)),
+            clipPath("front_door", t - 700, t - 690): (500, Data(#"{"detail":"Internal Server Error"}"#.utf8)),
+            clipPath("side yard", t - 600.123456, t - 590.25): (200, Data("mp4".utf8)),
+        ]
+        Fake.reset { req in
+            if req.method == "GET" && req.path == "/api/review" {
+                return (200, json([
+                    review("v15", start: t - 900, end: t - 890),
+                    review("v14", start: t - 800, end: t - 790),
+                    review("broke", start: t - 700, end: t - 690),
+                    review("side", start: t - 600.123456, end: t - 590.25, camera: "side yard"),
+                    review("zero", start: t - 500, end: t - 500),
+                ]))
+            }
+            return expected[req.path] ?? (418, Data("unexpected clip path".utf8))
+        }
+        let res = try await saveAlertClips(
+            client: try client(), to: dir, options: SaveOptions(now: now), download: fakeDownload)
+        XCTAssertEqual(res.saved, ["side"], "\(res.failed)")
+        XCTAssertEqual(res.noRecording, ["v15", "v14", "zero"])
+        XCTAssertEqual(res.failed.map(\.id), ["broke"])
+        XCTAssertEqual(res.exitCode, 1)
+        // Only the saved clip is left: no empty file under a final name, no staged leftovers.
+        let left = files()
+        XCTAssertEqual(left.count, 1, "\(left)")
+        XCTAssertTrue(left.first.map { $0.hasPrefix("side_yard_") && $0.hasSuffix("_side.mp4") } ?? false, "\(left)")
+        let clips = Fake.requests.map(\.path).filter { $0.hasSuffix("/clip.mp4") }
+        XCTAssertEqual(Set(clips), Set(expected.keys))
+        XCTAssertEqual(clips.count, 4, "the zero length alert must not be fetched")
+
+        // Second run: the empty one is tried again rather than skipped, since no file was left behind.
+        let again = try await saveAlertClips(
+            client: try client(), to: dir, options: SaveOptions(now: now), download: fakeDownload)
+        XCTAssertEqual(again.skipped, ["side"])
+        XCTAssertEqual(again.noRecording, ["v15", "v14", "zero"])
+        XCTAssertEqual(again.saved, [])
+        XCTAssertEqual(again.failed.map(\.id), ["broke"])
+        XCTAssertEqual(files(), left)
+    }
+
+    func testIsNoRecording() {
+        XCTAssertTrue(isNoRecording(.api(status: 400, message: nil, body: Data())))
+        XCTAssertTrue(isNoRecording(.api(status: 404, message: nil, body: Data())))
+        XCTAssertTrue(isNoRecording(.api(status: 500, message: "Could not create clip from recordings", body: Data())))
+        XCTAssertTrue(isNoRecording(.api(status: 500, message: nil, body: Data(#"{"message":"Could not create clip from recordings"}"#.utf8))))
+        // Some versions put the text in the body under a key the library doesn't read as the message.
+        XCTAssertTrue(isNoRecording(.api(status: 500, message: "Internal Server Error", body: Data(#"{"detail":"Could not create clip from recordings"}"#.utf8))))
+        XCTAssertTrue(isNoRecording(.api(status: 404, message: nil, body: Data(#"{"detail":"Not Found"}"#.utf8))))
+        XCTAssertFalse(isNoRecording(.api(status: 500, message: "oops", body: Data())))
+        XCTAssertFalse(isNoRecording(.api(status: 502, message: nil, body: Data())))
+        XCTAssertFalse(isNoRecording(.invalidArgument("x")))
+    }
+
     func testFileNameIsSafe() throws {
         let data = json(review("1.5-a/b", start: 0, end: 1, camera: "back yard:2"))
         let r = try JSONDecoder().decode(ReviewSegment.self, from: data)

@@ -12,9 +12,12 @@
 //
 // It exits 1 if the alerts can't be listed (Frigate down, wrong login), the folder can't be made, a clip failed to
 // download, or the marks failed, and 2 for bad arguments. Alerts with no recording are counted but don't fail the
-// run. A run that is killed can leave a hidden .part file in the folder; the next run ignores it.
+// run. A run that is killed can leave a hidden .part or .download file in the folder; the next run ignores or
+// replaces it.
 //
-// Clips are cut from the camera's recordings for the alert's time span, which works on any Frigate version.
+// Clips are cut from the camera's recordings for the alert's time span, which works on Frigate 0.14 and later (the
+// review clip route only arrived in 0.18). When nothing was recorded, 0.17 and later answer 400 or 404, 0.14 answers 500
+// and 0.15 and 0.16 send an empty file; all three count as no recording, as do alerts that end when they start.
 import AlertExamples
 import Foundation
 import FrigateKit

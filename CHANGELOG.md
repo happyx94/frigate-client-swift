@@ -6,7 +6,8 @@ Added:
 
 - `Examples/`: two runnable programs, `alerts-to-ntfy` (an ntfy push with the snapshot for each new alert) and
   `save-alert-clips` (saves finished alert clips from cron). They are a separate package, so the library gets no
-  new targets.
+  new targets. `save-alert-clips` works on Frigate 0.14 and later. An empty clip (0.15, 0.16), the 0.14 "Could not
+  create clip" 500 and alerts that end when they start all count as no recording.
 
 ## 0.8.1 (2026-12-29)
 

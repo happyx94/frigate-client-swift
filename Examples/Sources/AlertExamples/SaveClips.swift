@@ -65,22 +65,44 @@ func saveAlertClips(
     let ready = Timestamp(options.now.addingTimeInterval(-settle))
     for r in alerts {
         guard let end = r.endTime, !end.isZero, end <= ready else { continue }  // still going, or just ended
-        let file = dir.appendingPathComponent(clipFileName(r))
+        let name = clipFileName(r)
+        let file = dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: file.path) {
             out.skipped.append(r.id)
             continue
         }
+        guard end > r.startTime else {
+            out.noRecording.append(r.id)  // zero length, nothing to cut
+            continue
+        }
+        // Download under a hidden name and only rename once the clip has bytes, so an empty answer (Frigate 0.15 and
+        // 0.16 with nothing recorded) never sits under the final name and gets skipped on later runs. download itself
+        // also stages next to its target, so a cut-off download never sits under either name.
+        let staged = dir.appendingPathComponent("." + name + ".download")
         do {
-            // download writes next to the file and renames it at the end, so a cut-off download never sits under
-            // the final name.
-            // The camera's recordings for the alert's time span. This route is in every Frigate version; the
-            // review clip route only arrived in 0.18.
+            // The camera's recordings for the alert's time span. This route is in Frigate 0.14 and later; the review
+            // clip route only arrived in 0.18.
             let url = try client.recordingClipURL(camera: r.camera, start: r.startTime, end: end)
-            try await download(url, file)
+            try await download(url, staged)
+            let size = (try FileManager.default.attributesOfItem(atPath: staged.path)[.size] as? NSNumber)?.intValue
+            if size == 0 {
+                try? FileManager.default.removeItem(at: staged)
+                out.noRecording.append(r.id)
+                continue
+            }
+            do {
+                try FileManager.default.moveItem(at: staged, to: file)
+            } catch where FileManager.default.fileExists(atPath: file.path) {
+                // Another run saved it first.
+                try? FileManager.default.removeItem(at: staged)
+                out.skipped.append(r.id)
+                continue
+            }
             out.saved.append(r.id)
-        } catch let error as FrigateError where error.status == 400 || error.status == 404 {
+        } catch let error as FrigateError where isNoRecording(error) {
             out.noRecording.append(r.id)
         } catch {
+            try? FileManager.default.removeItem(at: staged)
             if Task.isCancelled || error is CancellationError { throw error }
             out.failed.append((r.id, error))
         }
@@ -89,6 +111,19 @@ func saveAlertClips(
         do { try await client.markReviewed(out.saved) } catch { out.markError = error }
     }
     return out
+}
+
+/// Whether Frigate's answer means nothing was recorded for the span: 400 or 404 (0.17 and later), or the 500 with
+/// "Could not create clip" that 0.14 sends. Any other 500 is a real failure.
+func isNoRecording(_ error: FrigateError) -> Bool {
+    guard case .api(let status, let message, let body) = error else { return false }
+    switch status {
+    case 400, 404: return true
+    case 500:
+        let needle = "Could not create clip"
+        return (message ?? "").contains(needle) || String(decoding: body, as: UTF8.self).contains(needle)
+    default: return false
+    }
 }
 
 /// Like front_door_2026-12-30T08-15-02Z_1798618502.123-abc123.mp4, so files sort by camera, then time. Times are UTC.

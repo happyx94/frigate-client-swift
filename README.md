@@ -170,8 +170,9 @@ Two small programs in [Examples](Examples), a separate package that uses the rel
   refuses the picture, the text goes out alone. It polls (every 15 seconds by default), so it needs no MQTT broker.
 - [save-alert-clips](Examples/Sources/save-alert-clips/main.swift) saves the MP4 of each finished alert to a folder
   and skips files already there, so it can run from cron. It waits until an alert has been over for 2 minutes, so
-  clips aren't cut short. Clips are cut from the camera's recordings, so this works on Frigate versions without
-  the 0.18 review clip route. `--mark-reviewed` marks each saved alert as reviewed.
+  clips aren't cut short. Clips are cut from the camera's recordings, so this works on Frigate 0.14 and later, not
+  just 0.18 with its review clip route. Alerts with nothing recorded are counted, not failed, whichever way the
+  version reports it. `--mark-reviewed` marks each saved alert as reviewed.
 
 ```sh
 FRIGATE_URL=http://frigate.local:5000 NTFY_URL=https://ntfy.sh/my-cameras swift run --package-path Examples alerts-to-ntfy
