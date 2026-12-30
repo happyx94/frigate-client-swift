@@ -86,6 +86,23 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests[1].rawQuery, "")
     }
 
+    func testTimelineSkipsBadEntries() async throws {
+        StubProtocol.reset { _ in
+            .init(
+                200,
+                #"""
+                [{"timestamp":1,"camera":"porch","source":"api","source_id":"e1","class_type":"external","data":{}},
+                 {"timestamp":2,"camera":"porch","source":"api","source_id":7,"class_type":"external","data":{}},
+                 {"timestamp":3,"camera":null,"source":"api","source_id":"e3","class_type":"external","data":{}},
+                 "not an entry"]
+                """#)
+        }
+        let c = try stubClient()
+        let list = try await c.timeline()
+        XCTAssertEqual(list.map(\.sourceID), ["e1", "e3"])
+        XCTAssertEqual(list[1].camera, "")
+    }
+
     func testReviewSummary() async throws {
         StubProtocol.reset { _ in
             .init(
@@ -154,6 +171,11 @@ final class LookupTests: XCTestCase {
             }
         }
         await assertThrows(try await c.setRecognizedLicensePlate("..", to: "A"))
+        await assertThrows(try await c.setRecognizedLicensePlate("1.5-abc", to: String(repeating: "A", count: 101))) {
+            XCTAssertEqual($0, .invalidArgument("license plate is longer than 100 characters"))
+        }
+        // 100 code points is the limit, even when they take more bytes.
+        await assertThrows(try await c.setRecognizedLicensePlate("1.5-abc", to: String(repeating: "\u{00C5}", count: 101)))
         let rs = StubProtocol.requests
         XCTAssertEqual(rs.count, 4)
         XCTAssertEqual(rs.map(\.method), ["POST", "POST", "POST", "POST"])
@@ -164,6 +186,9 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(rs[1].json["recognizedLicensePlate"] as? String, "")
         XCTAssertNil(rs[1].json["recognizedLicensePlateScore"])
         XCTAssertEqual(rs[2].json.count, 1)
+
+        try await c.setRecognizedLicensePlate("1.5-abc", to: String(repeating: "\u{00C5}", count: 100))
+        XCTAssertEqual(StubProtocol.requests.count, 5)
     }
 
     func testDeleteReviews() async throws {
@@ -171,10 +196,12 @@ final class LookupTests: XCTestCase {
         let c = try stubClient()
         try await c.deleteReviews(["r1", "r2"])
         await assertThrows(try await c.deleteReviews([])) {
-            XCTAssertEqual($0, .invalidArgument("no review IDs given, or an empty one"))
+            XCTAssertEqual($0, .invalidArgument("delete reviews: no IDs given, or an empty one"))
         }
         await assertThrows(try await c.deleteReviews(["r1", ""]))
         XCTAssertEqual(StubProtocol.requests.count, 1)
+        try await c.deleteReviews(["r1", "r2", "r1"])
+        XCTAssertEqual(StubProtocol.requests[1].json["ids"] as? [String], ["r1", "r2"])
         let r = try XCTUnwrap(StubProtocol.requests.first)
         XCTAssertEqual(r.method, "POST")
         XCTAssertEqual(r.path, "/api/reviews/delete")
@@ -186,8 +213,22 @@ final class LookupTests: XCTestCase {
     }
 
     func testPlatesUnsupportedBefore016() async throws {
-        // A 0.15 server has neither plate route.
+        // A 0.15 server has neither plate route. GET /api/recognized_license_plates falls through to the camera
+        // stream route there, which answers "Camera not found"; the POST gets FastAPI's plain "Not Found".
+        StubProtocol.reset { r in
+            r.method == "GET"
+                ? .init(404, #"{"success":false,"message":"Camera not found"}"#) : .init(404, #"{"detail":"Not Found"}"#)
+        }
+        try await checkPlatesUnsupported()
         StubProtocol.reset { _ in .init(404, #"{"detail":"Not Found"}"#) }
+        try await checkPlatesUnsupported()
+        let c = try stubClient()
+        // "Camera not found" means a missing route only for the plate list.
+        StubProtocol.reset { _ in .init(404, #"{"success":false,"message":"Camera not found"}"#) }
+        await assertThrows(try await c.labels(camera: "porch")) { XCTAssertTrue($0.isNotFound) }
+    }
+
+    private func checkPlatesUnsupported() async throws {
         let c = try stubClient()
         for call in [
             { _ = try await c.recognizedLicensePlates() },
@@ -203,7 +244,12 @@ final class LookupTests: XCTestCase {
                     e.description)
             }
         }
-        // The other new calls have been around since before 0.15, so a bare 404 stays a plain error.
+    }
+
+    func testOtherCallsKeepPlain404() async throws {
+        // These calls have been around since before 0.15, so a bare 404 stays a plain error.
+        StubProtocol.reset { _ in .init(404, #"{"detail":"Not Found"}"#) }
+        let c = try stubClient()
         await assertThrows(try await c.timeline()) { XCTAssertTrue($0.isNotFound) }
         await assertThrows(try await c.reviewSummary()) { XCTAssertTrue($0.isNotFound) }
     }

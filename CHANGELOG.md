@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.1 (2026-12-29)
+
+Fixed:
+
+- `recognizedLicensePlates()` now throws `FrigateUnsupported` on Frigate 0.15. That path lands on the camera stream
+  route there, which answers 404 `Camera not found`, so callers got a plain error before.
+- `setRecognizedLicensePlate` throws `invalidArgument` for a plate over 100 characters instead of sending it and
+  getting a 422.
+- `timeline()` leaves out an entry with a field of the wrong type instead of failing the whole call.
+- `deleteReviews` sends repeated IDs once, with the same error wording as `deleteExports`.
+
+Docs:
+
+- `deleteReviews`: clips of the objects in deleted items stop playing (snapshots stay), and an item still in progress
+  is deleted without its recordings.
+- An unknown time zone in `reviewSummary` counts as UTC. The 403 from `labels(camera:)` is Frigate 0.18 behaviour.
+
+CI:
+
+- The real-Frigate job reads the plate edit back, and deletes a real review item and checks it's gone.
+
 ## 0.8.0 (2026-12-29)
 
 Added:

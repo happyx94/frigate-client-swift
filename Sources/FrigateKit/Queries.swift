@@ -113,7 +113,8 @@ public struct ReviewSummaryQuery: Sendable, Equatable {
     public var labels: [String] = []
     /// Frigate applies zones to ``ReviewSummary/last24Hours`` only, not to the days.
     public var zones: [String] = []
-    /// IANA name such as `America/Chicago` for where days begin. Nil means UTC.
+    /// IANA name such as `America/Chicago` for where days begin. Nil means UTC, and Frigate treats a name it doesn't
+    /// know as UTC too, without an error.
     public var timeZone: String?
 
     public init(cameras: [String] = [], labels: [String] = [], zones: [String] = [], timeZone: String? = nil) {

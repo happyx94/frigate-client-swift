@@ -218,18 +218,21 @@ extension FrigateClient {
 
     /// The answer an older server gives for a route it doesn't have: FastAPI's 404 with the detail `Not Found`, or a
     /// 405 when the path collides with another route. Any other 404 stays a plain error.
-    static func missingRoute(_ e: FrigateError) -> Bool {
-        if case .api(404, "Not Found"?, _) = e { return true }
+    /// `also` is one more 404 message that means the same for a given call, for a path an older server routes
+    /// somewhere else.
+    static func missingRoute(_ e: FrigateError, also: String? = nil) -> Bool {
+        if case .api(404, let message?, _) = e, message == "Not Found" || message == also { return true }
         return e.status == 405
     }
 
     @discardableResult
-    func orUnsupported<T>(_ feature: String, since minimumVersion: String = "0.18", _ body: () async throws -> T)
-        async throws -> T
-    {
+    func orUnsupported<T>(
+        _ feature: String, since minimumVersion: String = "0.18", alsoMissing: String? = nil,
+        _ body: () async throws -> T
+    ) async throws -> T {
         do {
             return try await body()
-        } catch let e as FrigateError where Self.missingRoute(e) {
+        } catch let e as FrigateError where Self.missingRoute(e, also: alsoMissing) {
             throw FrigateUnsupported(feature: feature, minimumVersion: minimumVersion, underlying: e)
         }
     }

@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.0"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.1"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -112,7 +112,9 @@ if let first = people.first {
 ```
 
 `deleteReviews` deletes the review items for every user and also the recording segments that overlap them, video
-files included. It can't be undone. `markReviewed` is the per-user way to clear the list.
+files included. Snapshots stay, but clips of the objects in those items stop playing. An item still in progress
+(`endTime` is nil) is deleted without its recordings and comes back on Frigate's next update. It can't be undone.
+`markReviewed` is the per-user way to clear the list.
 
 Clips can be large. `download(_:to:)` streams one to a file with the client's auth:
 
