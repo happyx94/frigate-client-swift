@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.1"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.2"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,

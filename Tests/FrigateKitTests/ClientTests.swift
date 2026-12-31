@@ -83,7 +83,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(try c.clipURL("a/b").absoluteString, "http://frigate.test:5000/api/events/a%2Fb/clip.mp4")
         XCTAssertEqual(
             try c.recordingClipURL(camera: "cam", start: Timestamp(1.5), end: Timestamp(20)).absoluteString,
-            "http://frigate.test:5000/api/cam/start/1.5/end/20/clip.mp4")
+            "http://frigate.test:5000/api/cam/start/1.5/end/20.0/clip.mp4")
         XCTAssertEqual(
             try c.snapshotURL("e", options: SnapshotOptions(crop: true, height: 100)).absoluteString,
             "http://frigate.test:5000/api/events/e/snapshot.jpg?crop=1&height=100")
@@ -280,7 +280,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests[4].query["cameras"], "a,b")
         let clip = try await c.recordingClip(camera: "cam", start: Timestamp(10), end: Timestamp(20.5))
         XCTAssertEqual(clip.count, 4)
-        XCTAssertEqual(StubProtocol.requests[5].path, "/api/cam/start/10/end/20.5/clip.mp4")
+        XCTAssertEqual(StubProtocol.requests[5].path, "/api/cam/start/10.0/end/20.5/clip.mp4")
     }
 
     func testRecordingsSummarySortedAcrossDST() async throws {

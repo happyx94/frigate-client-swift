@@ -51,7 +51,7 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(id, "front_door_abc123")
         let r = StubProtocol.requests[0]
         XCTAssertEqual(r.method, "POST")
-        XCTAssertEqual(r.path, "/api/export/front%20door/start/1700000000/end/1700000030.5")
+        XCTAssertEqual(r.path, "/api/export/front%20door/start/1700000000.0/end/1700000030.5")
         XCTAssertEqual(r.json["source"] as? String, "preview")
         XCTAssertEqual(r.json["name"] as? String, "Porch")
         XCTAssertNil(r.json["playback"])

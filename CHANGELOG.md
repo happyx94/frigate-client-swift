@@ -1,13 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 (2026-12-30)
+
+Fixed:
+
+- `recordingClip` and `recordingClipURL` send a whole time as `1766900000.0` when the other one has a fraction.
+  Frigate 0.14 only routes two whole times or two with a decimal point, so a mix got a 404 there. `startExport`
+  formats its times the same way, though exports still need Frigate 0.15.
+
+Docs:
+
+- `reviewClip` needs Frigate 0.18. The 400 for a clip range with nothing recorded is 0.17 and later; 0.15 and 0.16
+  send an empty 200 and 0.14 a 500.
 
 Added:
 
 - `Examples/`: two runnable programs, `alerts-to-ntfy` (an ntfy push with the snapshot for each new alert) and
   `save-alert-clips` (saves finished alert clips from cron). They are a separate package, so the library gets no
-  new targets. `save-alert-clips` works on Frigate 0.14 and later. An empty clip (0.15, 0.16), the 0.14 "Could not
-  create clip" 500 and alerts that end when they start all count as no recording.
+  new targets. `save-alert-clips` widens each alert to whole seconds, so it works on Frigate 0.14 and later
+  whatever the library version. An empty clip (0.15, 0.16), the 0.14 "Could not create clip" 500 and alerts that
+  end when they start all count as no recording.
 
 ## 0.8.1 (2026-12-29)
 

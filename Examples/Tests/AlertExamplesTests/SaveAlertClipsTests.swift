@@ -112,9 +112,10 @@ final class SaveAlertClipsTests: XCTestCase {
         XCTAssertEqual(res.exitCode, 0)
     }
 
-    /// The exact recordings clip path for an alert. URL.path is decoded, so a camera with a space shows up as a space.
+    /// The exact recordings clip path for an alert, widened to whole seconds as Frigate 0.14 needs. URL.path is
+    /// decoded, so a camera with a space shows up as a space.
     func clipPath(_ camera: String, _ start: Double, _ end: Double) -> String {
-        "/api/\(camera)/start/\(Timestamp(start))/end/\(Timestamp(end))/clip.mp4"
+        "/api/\(camera)/start/\(Int(start.rounded(.down)))/end/\(Int(end.rounded(.up)))/clip.mp4"
     }
 
     /// Frigate 0.15 and 0.16 send an empty 200 when nothing was recorded, 0.14 a 500 with "Could not create clip".

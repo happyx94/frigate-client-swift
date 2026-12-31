@@ -252,7 +252,8 @@ extension FrigateClient {
             }
             body["export_case_id"] = .string(caseID)
         }
-        let tail = "/\(try Escape.segment(camera))/start/\(start)/end/\(end)"
+        let (s, e) = try Self.pathTimes(start, end)
+        let tail = "/\(try Escape.segment(camera))/start/\(s)/end/\(e)"
         if options.timelapse {
             do {
                 return try await startExport(at: "/export/custom" + tail, body: body)

@@ -51,6 +51,21 @@ final class TimestampTests: XCTestCase {
         XCTAssertLessThan(Timestamp(1), Timestamp(2))
     }
 
+    func testPathTimesMatch() throws {
+        let cases: [(Double, Double, String, String)] = [
+            (10, 20, "10", "20"),
+            (10.5, 20.25, "10.5", "20.25"),
+            (10, 20.5, "10.0", "20.5"),
+            (10.5, 20, "10.5", "20.0"),
+        ]
+        for (s, e, ws, we) in cases {
+            let (gs, ge) = try FrigateClient.pathTimes(Timestamp(s), Timestamp(e))
+            XCTAssertEqual(gs, ws)
+            XCTAssertEqual(ge, we)
+        }
+        XCTAssertThrowsError(try FrigateClient.pathTimes(Timestamp(.nan), Timestamp(1)))
+    }
+
 }
 
 final class SeverityTests: XCTestCase {

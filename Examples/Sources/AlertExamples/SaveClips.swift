@@ -81,8 +81,11 @@ func saveAlertClips(
         let staged = dir.appendingPathComponent("." + name + ".download")
         do {
             // The camera's recordings for the alert's time span. This route is in Frigate 0.14 and later; the review
-            // clip route only arrived in 0.18.
-            let url = try client.recordingClipURL(camera: r.camera, start: r.startTime, end: end)
+            // clip route only arrived in 0.18. The span is widened to whole seconds: 0.14 only takes two whole times
+            // or two with a decimal point, and whole ones work on every version.
+            let url = try client.recordingClipURL(
+                camera: r.camera, start: Timestamp(r.startTime.seconds.rounded(.down)),
+                end: Timestamp(end.seconds.rounded(.up)))
             try await download(url, staged)
             let size = (try FileManager.default.attributesOfItem(atPath: staged.path)[.size] as? NSNumber)?.intValue
             if size == 0 {

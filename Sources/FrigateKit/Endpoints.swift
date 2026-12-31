@@ -244,7 +244,8 @@ extension FrigateClient {
     /// URL of an mp4 cut from a camera's recordings. `end` should be after `start`;
     /// ``recordingClip(camera:start:end:)`` checks that, this does not.
     public func recordingClipURL(camera: String, start: Timestamp, end: Timestamp) throws -> URL {
-        try url("/\(try Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4")
+        let (s, e) = try Self.pathTimes(start, end)
+        return try url("/\(try Escape.segment(camera))/start/\(s)/end/\(e)/clip.mp4")
     }
 }
 
@@ -255,6 +256,18 @@ extension FrigateClient {
     static func pathTime(_ t: Timestamp) throws -> String {
         guard t.seconds.isFinite else { throw FrigateError.invalidArgument("time is not a finite number") }
         return t.description
+    }
+
+    /// A start and end for a `/start/{start}/end/{end}` path. Frigate 0.14 routes those only when both are whole or
+    /// both have a decimal point; a whole start with a fractional end matched neither and got a 404. So when they
+    /// differ, the whole one gets a ".0".
+    static func pathTimes(_ start: Timestamp, _ end: Timestamp) throws -> (String, String) {
+        let s = try pathTime(start), e = try pathTime(end)
+        switch (s.contains("."), e.contains(".")) {
+        case (true, false): return (s, e + ".0")
+        case (false, true): return (s + ".0", e)
+        default: return (s, e)
+        }
     }
 }
 
@@ -285,24 +298,24 @@ extension FrigateClient {
         try url("/events/\(try Escape.segment(id))/clip.mp4")
     }
 
-    /// A review item's clip as mp4 bytes.
+    /// A review item's clip as mp4 bytes. Needs Frigate 0.18; older servers answer 404. For those, cut the item's time
+    /// span with ``recordingClip(camera:start:end:)``.
     public func reviewClip(_ id: String) async throws -> Data {
         try await send("GET", "/review/\(Escape.segment(id))/clip.mp4", capped: false).0
     }
 
     /// An mp4 cut from a camera's recordings. ``maxResponseSize`` doesn't apply; for long ranges,
     /// ``download(_:to:)`` with ``recordingClipURL(camera:start:end:)`` writes to a file instead. Throws
-    /// ``FrigateError/invalidArgument(_:)`` before sending when `end` isn't after `start`, and Frigate answers 400
-    /// when nothing was recorded in the range. The stream is copied without re-encoding, so the clip starts at the
-    /// keyframe at or before `start` and can run a little long.
+    /// ``FrigateError/invalidArgument(_:)`` before sending when `end` isn't after `start`. When nothing was recorded in
+    /// the range, Frigate 0.17 and later answer 400, 0.15 and 0.16 send an empty 200, and 0.14 answers 500. The stream
+    /// is copied without re-encoding, so the clip starts at the keyframe at or before `start` and can run a little
+    /// long.
     public func recordingClip(camera: String, start: Timestamp, end: Timestamp) async throws -> Data {
         guard end.seconds > start.seconds else {
             throw FrigateError.invalidArgument("recording clip needs an end after the start")
         }
-        return try await send(
-            "GET", "/\(Escape.segment(camera))/start/\(Self.pathTime(start))/end/\(Self.pathTime(end))/clip.mp4",
-            capped: false
-        ).0
+        let (s, e) = try Self.pathTimes(start, end)
+        return try await send("GET", "/\(Escape.segment(camera))/start/\(s)/end/\(e)/clip.mp4", capped: false).0
     }
 
     /// The camera's latest frame as JPEG bytes. `crop` doesn't apply here.
