@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Examples:
+
+- `save-alert-clips` counts a 404 as a failure instead of no recording. No Frigate version answers 404 for a
+  range with nothing recorded, so a 404 means a wrong URL or a proxy problem.
+- The `Examples/` package builds against 0.8.2.
+
 ## 0.8.2 (2026-12-30)
 
 Fixed:
