@@ -87,7 +87,7 @@ websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for exam
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
 | Exports | `exports`, `export`, `exportJob` (Frigate 0.18+), `startExport`, `waitForExport`, `renameExport`, `deleteExport`, `deleteExports`, `exportVideoURL`, `downloadExport`, `exportThumbnail`, `exportThumbnailURL` |
 | Export cases (Frigate 0.18+) | `exportCases`, `exportCase`, `createExportCase`, `updateExportCase`, `deleteExportCase`, `assignExports`, `unassignExports`, `exports(_:)`, `startExports`, `exportJobs`, `exportCaseArchiveURL`, `downloadExportCaseArchive` |
-| Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip`, `recordingClip`, `latestFrame`, `download(_:to:)` |
+| Media | `eventSnapshot`, `snapshotURL`, `eventThumbnail`, `eventClip`, `clipURL`, `reviewClip` (Frigate 0.18+), `recordingClip`, `latestFrame`, `download(_:to:)` |
 | System | `version`, `stats`, `config`, `cameraNames` |
 | Anything else | `request`, `requestWithResponse`, `getJSON`, `url` |
 
