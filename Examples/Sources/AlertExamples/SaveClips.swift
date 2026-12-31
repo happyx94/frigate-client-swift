@@ -116,12 +116,13 @@ func saveAlertClips(
     return out
 }
 
-/// Whether Frigate's answer means nothing was recorded for the span: 400 or 404 (0.17 and later), or the 500 with
-/// "Could not create clip" that 0.14 sends. Any other 500 is a real failure.
+/// Whether Frigate's answer means nothing was recorded for the span: 400 (0.17 and later), or the 500 with
+/// "Could not create clip" that 0.14 sends. Any other 500 is a real failure, and so is a 404: no version answers
+/// 404 for an empty range, so it means a wrong URL or a proxy in the way.
 func isNoRecording(_ error: FrigateError) -> Bool {
     guard case .api(let status, let message, let body) = error else { return false }
     switch status {
-    case 400, 404: return true
+    case 400: return true
     case 500:
         let needle = "Could not create clip"
         return (message ?? "").contains(needle) || String(decoding: body, as: UTF8.self).contains(needle)

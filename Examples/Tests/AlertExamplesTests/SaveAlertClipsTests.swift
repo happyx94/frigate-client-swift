@@ -43,13 +43,17 @@ final class SaveAlertClipsTests: XCTestCase {
                     review("done", start: 1_799_999_000, end: t - 600),
                     review("gone", start: t - 2000, end: t - 1900, camera: "back yard"),
                     review("off", start: t - 2500, end: t - 2400, camera: "garage"),
+                    review("lost", start: t - 2700, end: t - 2650, camera: "garage"),
                     review("broken", start: t - 3000, end: t - 2900),
                 ]))
             case ("GET", let p) where p.hasPrefix("/api/front_door/start/1799999000"): return (200, Data("mp4".utf8))
             case ("GET", let p) where p.hasPrefix("/api/back yard/start/1799998000") || p.hasPrefix("/api/back%20yard/start/1799998000"):
-                return (404, Data(#"{"detail":"no recordings"}"#.utf8))
+                return (400, Data(#"{"message":"No recordings found for the specified time range"}"#.utf8))
             case ("GET", let p) where p.hasPrefix("/api/garage/start/1799997500"):
                 return (400, Data(#"{"message":"No recordings found for the specified time range"}"#.utf8))
+            case ("GET", let p) where p.hasPrefix("/api/garage/start/1799997300"):
+                // No Frigate version answers 404 for an empty range: a wrong URL or proxy, so a failure.
+                return (404, Data(#"{"detail":"Not Found"}"#.utf8))
             case ("GET", let p) where p.hasPrefix("/api/front_door/start/1799997000"):
                 return (500, Data(#"{"detail":"oops"}"#.utf8))
             case ("POST", "/api/reviews/viewed"): return (200, Data(#"{"success":true}"#.utf8))
@@ -60,7 +64,7 @@ final class SaveAlertClipsTests: XCTestCase {
             client: try client(), to: dir, options: SaveOptions(markReviewed: true, now: now), download: fakeDownload)
         XCTAssertEqual(res.saved, ["done"], "\(res.failed)")
         XCTAssertEqual(res.noRecording, ["gone", "off"])
-        XCTAssertEqual(res.failed.map(\.id), ["broken"])
+        XCTAssertEqual(res.failed.map(\.id), ["lost", "broken"])
         XCTAssertNil(res.markError)
         XCTAssertEqual(res.exitCode, 1)
         XCTAssertFalse(res.truncated)
@@ -168,12 +172,12 @@ final class SaveAlertClipsTests: XCTestCase {
 
     func testIsNoRecording() {
         XCTAssertTrue(isNoRecording(.api(status: 400, message: nil, body: Data())))
-        XCTAssertTrue(isNoRecording(.api(status: 404, message: nil, body: Data())))
         XCTAssertTrue(isNoRecording(.api(status: 500, message: "Could not create clip from recordings", body: Data())))
         XCTAssertTrue(isNoRecording(.api(status: 500, message: nil, body: Data(#"{"message":"Could not create clip from recordings"}"#.utf8))))
         // Some versions put the text in the body under a key the library doesn't read as the message.
         XCTAssertTrue(isNoRecording(.api(status: 500, message: "Internal Server Error", body: Data(#"{"detail":"Could not create clip from recordings"}"#.utf8))))
-        XCTAssertTrue(isNoRecording(.api(status: 404, message: nil, body: Data(#"{"detail":"Not Found"}"#.utf8))))
+        XCTAssertFalse(isNoRecording(.api(status: 404, message: nil, body: Data())))
+        XCTAssertFalse(isNoRecording(.api(status: 404, message: nil, body: Data(#"{"detail":"Not Found"}"#.utf8))))
         XCTAssertFalse(isNoRecording(.api(status: 500, message: "oops", body: Data())))
         XCTAssertFalse(isNoRecording(.api(status: 502, message: nil, body: Data())))
         XCTAssertFalse(isNoRecording(.invalidArgument("x")))

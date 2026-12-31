@@ -18,7 +18,7 @@
 // Clips are cut from the camera's recordings for the alert's time span, widened to whole seconds, which works on
 // Frigate 0.14 and later (the review clip route only arrived in 0.18). When nothing was recorded, 0.17 and later
 // answer 400, 0.14 answers 500 and 0.15 and 0.16 send an empty file; all three count as no recording, as do alerts
-// that end when they start.
+// that end when they start. Anything else, 404 included, is a failure.
 import AlertExamples
 import Foundation
 import FrigateKit

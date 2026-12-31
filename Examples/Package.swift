@@ -10,7 +10,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     dependencies: [
         // Copy this line into your own package to use FrigateKit.
-        .package(url: "https://github.com/happyx94/frigate-client-swift", from: "0.8.1")
+        .package(url: "https://github.com/happyx94/frigate-client-swift", from: "0.8.2")
     ],
     targets: [
         .target(
