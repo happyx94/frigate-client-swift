@@ -119,12 +119,19 @@ public struct BatchExportOptions: Sendable, Hashable {
     public var newCaseName: String?
     /// The new case's description. Used only with ``newCaseName``.
     public var newCaseDescription: String?
+    /// The recorded stream for every item in the batch. Left out of the request when nil. Needs Frigate 0.19; 0.18
+    /// ignores it and exports the main recordings.
+    public var stream: ExportStream?
 
     /// Makes batch options. With no arguments the exports belong to no case.
-    public init(caseID: String? = nil, newCaseName: String? = nil, newCaseDescription: String? = nil) {
+    public init(
+        caseID: String? = nil, newCaseName: String? = nil, newCaseDescription: String? = nil,
+        stream: ExportStream? = nil
+    ) {
         self.caseID = caseID
         self.newCaseName = newCaseName
         self.newCaseDescription = newCaseDescription
+        self.stream = stream
     }
 }
 
@@ -362,6 +369,7 @@ extension FrigateClient {
             body["new_case_name"] = .string(name)
             if let d = options.newCaseDescription, !d.isEmpty { body["new_case_description"] = .string(d) }
         }
+        if let stream = options.stream { body["stream"] = .string(stream.rawValue) }
         return try await orUnsupported("batch exports") {
             let (data, _) = try await send("POST", "/exports/batch", body: .object(body))
             return try decode(BatchExportResult.self, data, context: "POST /exports/batch")

@@ -45,11 +45,13 @@ extension FrigateClient {
     }
 
     /// Keeps an event forever (shown as a favorite in the UI).
+    @available(*, deprecated, message: "Removed in Frigate 0.19. 0.18 and older still have it. Export a clip to keep it.")
     public func retainEvent(_ id: String) async throws {
         try await action("POST", "/events/\(Escape.segment(id))/retain")
     }
 
     /// Lets retention delete the event again.
+    @available(*, deprecated, message: "Removed in Frigate 0.19. 0.18 and older still have it.")
     public func unretainEvent(_ id: String) async throws {
         try await action("DELETE", "/events/\(Escape.segment(id))/retain")
     }

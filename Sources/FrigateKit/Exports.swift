@@ -123,14 +123,33 @@ public struct ExportOptions: Sendable, Hashable {
     /// ``FrigateClient/startExport(camera:start:end:options:)`` throws ``FrigateUnsupported`` instead of quietly
     /// dropping it.
     public var caseID: String?
+    /// The recorded stream to export. Left out of the request when nil. Needs Frigate 0.19; older servers ignore it
+    /// and export the main recordings. Timelapse exports on 0.18 and later go to the custom export endpoint, which
+    /// has no stream choice, so it isn't sent there.
+    public var stream: ExportStream?
 
     /// Makes export options. Every setting is off by default.
-    public init(name: String? = nil, preview: Bool = false, timelapse: Bool = false, caseID: String? = nil) {
+    public init(
+        name: String? = nil, preview: Bool = false, timelapse: Bool = false, caseID: String? = nil,
+        stream: ExportStream? = nil
+    ) {
         self.name = name
         self.preview = preview
         self.timelapse = timelapse
         self.caseID = caseID
+        self.stream = stream
     }
+}
+
+/// The recorded stream an export is cut from. Frigate 0.19 can record a camera's sub stream too, usually kept
+/// longer, so a clip can still be exported after the main recordings expired.
+public enum ExportStream: String, Sendable, Hashable, CaseIterable {
+    /// Main where it still exists, sub where it doesn't. Frigate's default.
+    case auto
+    /// The main stream only.
+    case main
+    /// The sub stream only.
+    case sub
 }
 
 /// Frigate 0.18 reported an export job as failed or cancelled, from
@@ -262,6 +281,7 @@ extension FrigateClient {
                 body["playback"] = .string("timelapse_25x")
             }
         }
+        if let stream = options.stream { body["stream"] = .string(stream.rawValue) }
         return try await startExport(at: "/export" + tail, body: body)
     }
 

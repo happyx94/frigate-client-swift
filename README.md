@@ -15,7 +15,7 @@ Also in Go, TypeScript and Rust, see [Other languages](#other-languages).
 ## Install
 
 ```swift
-.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.8.2"),
+.package(url: "https://github.com/happyx94/frigate-client-swift.git", from: "0.9.0"),
 ```
 
 and add `.product(name: "FrigateKit", package: "frigate-client-swift")` to your target. macOS 13, iOS 16, tvOS 16,
@@ -81,7 +81,7 @@ websocket at `/ws`, pass each text frame to `FrigateMessages.decodeWS`, for exam
 
 | Area | Calls |
 | --- | --- |
-| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setRecognizedLicensePlate` (Frigate 0.16+), `setDescription`, `retainEvent`, `unretainEvent`, `deleteEvent`, `timeline` |
+| Events | `events`, `event`, `createEvent`, `endEvent`, `setSubLabel`, `setRecognizedLicensePlate` (Frigate 0.16+), `setDescription`, `retainEvent` and `unretainEvent` (removed in Frigate 0.19), `deleteEvent`, `timeline` |
 | Review | `reviews`, `review`, `review(forEvent:)`, `markReviewed`, `markUnreviewed`, `reviewSummary`, `deleteReviews` (admin; deletes the recordings in them too) |
 | Filter values | `labels`, `subLabels`, `recognizedLicensePlates` (Frigate 0.16+) |
 | Recordings | `recordings`, `recordingsSummary`, `recordingDays`, `recordingGaps` (Frigate 0.17+), `recordingClipURL` |
@@ -134,6 +134,8 @@ try await frigate.deleteExport(id)  // renaming and deleting need an admin
 
 `waitForExport` stops when its task is cancelled. Export reads skip the 5 second cache Frigate's nginx keeps for
 API reads, so a rename shows up right away.
+On Frigate 0.19, `ExportOptions(stream: .sub)` (or `.main`, `.auto`) picks the recorded stream; `BatchExportOptions`
+takes the same option for the whole batch. Older servers ignore it.
 
 ### Export cases
 

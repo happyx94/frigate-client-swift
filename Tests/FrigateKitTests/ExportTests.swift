@@ -57,6 +57,24 @@ final class ExportTests: XCTestCase {
         XCTAssertNil(r.json["playback"])
     }
 
+    func testStartExportSendsStreamOnlyWhenSet() async throws {
+        StubProtocol.reset { _ in
+            .init(202, #"{"success":true,"message":"Export queued.","export_id":"cam_s","status":"queued"}"#)
+        }
+        let c = try stubClient()
+        let (s, e) = (Timestamp(100), Timestamp(200))
+        _ = try await c.startExport(camera: "cam", start: s, end: e, options: ExportOptions(stream: .sub))
+        XCTAssertEqual(StubProtocol.requests[0].json as NSDictionary, ["source": "recordings", "stream": "sub"])
+        // Left out when not set, so older servers get the same body as before.
+        _ = try await c.startExport(camera: "cam", start: s, end: e, options: ExportOptions(name: "x"))
+        XCTAssertNil(StubProtocol.requests[1].json["stream"])
+        // The custom endpoint used for timelapses takes no stream.
+        _ = try await c.startExport(
+            camera: "cam", start: s, end: e, options: ExportOptions(timelapse: true, stream: .main))
+        XCTAssertTrue(StubProtocol.requests[2].path.hasPrefix("/api/export/custom/"))
+        XCTAssertNil(StubProtocol.requests[2].json["stream"])
+    }
+
     func testStartExportChecksRange() async throws {
         StubProtocol.reset { _ in .init(200, #"{"success":true,"export_id":"x"}"#) }
         let c = try stubClient()

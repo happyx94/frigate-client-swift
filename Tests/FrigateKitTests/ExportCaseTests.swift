@@ -240,6 +240,18 @@ final class ExportCaseTests: XCTestCase {
         XCTAssertEqual(j.extra["results"], .null)
     }
 
+    func testStartExportsSendsStreamOnlyWhenSet() async throws {
+        StubProtocol.reset { _ in
+            .init(202, #"{"export_case_id":null,"export_ids":["cam_a"],"results":[{"camera":"cam","export_id":"cam_a","success":true,"status":"queued","error":null,"item_index":0,"client_item_id":null}]}"#)
+        }
+        let c = try stubClient()
+        let items = [BatchExportItem(camera: "cam", start: Timestamp(100), end: Timestamp(200))]
+        _ = try await c.startExports(items, options: BatchExportOptions(stream: .auto))
+        XCTAssertEqual(StubProtocol.requests[0].json["stream"] as? String, "auto")
+        _ = try await c.startExports(items)
+        XCTAssertNil(StubProtocol.requests[1].json["stream"])
+    }
+
     func testStartExports() async throws {
         StubProtocol.reset { r in
             guard r.method == "POST", r.path == "/api/exports/batch" else { return .init(400) }

@@ -62,7 +62,7 @@ final class IntegrationTests: XCTestCase {
         _ = try await until("event end", 30) { try? await c.event(id).inProgress == false ? true : nil }
         try await c.setSubLabel(id, to: "Alice", score: 0.8)
         try await c.setDescription(id, to: "integration test")
-        try await c.retainEvent(id)
+        try await (c as any RetainCalls).retainEvent(id)
         let done = try await until("sub label and retain", 30) { () -> Event? in
             guard let e = try? await c.event(id), e.subLabel == "Alice", e.retainIndefinitely else { return nil }
             return e
@@ -73,7 +73,7 @@ final class IntegrationTests: XCTestCase {
         let list = try await c.events(EventsQuery(cameras: ["test_cam"], labels: ["doorbell"], limit: 10))
         XCTAssertTrue(list.contains { $0.id == id })
         var favs = EventsQuery(after: done.startTime - 60)
-        favs.favorites = true
+        favs.setFavorites(true)
         let after = try await c.events(favs)
         XCTAssertTrue(after.contains { $0.id == id })
 
@@ -94,7 +94,7 @@ final class IntegrationTests: XCTestCase {
             _ = try await until("unreviewed", 30) { await reviewed() == false ? true : nil }
         }
 
-        try await c.unretainEvent(id)
+        try await (c as any RetainCalls).unretainEvent(id)
         try await c.deleteEvent(id)
         _ = try await until("delete", 30) { () -> Bool? in
             do {

@@ -25,7 +25,12 @@ public struct EventsQuery: Sendable, Equatable {
     public var hasSnapshot: Bool?
     public var inProgress: Bool?
     /// Only events kept forever.
-    public var favorites: Bool?
+    @available(*, deprecated, message: "Removed in Frigate 0.19. Older servers still take it.")
+    public var favorites: Bool? {
+        get { favoritesFilter }
+        set { favoritesFilter = newValue }
+    }
+    var favoritesFilter: Bool?
     public var minScore: Double?
     public var maxScore: Double?
     /// `date_asc`, `date_desc`, `score_asc`, `score_desc`, `speed_asc` or `speed_desc`.
@@ -55,7 +60,7 @@ public struct EventsQuery: Sendable, Equatable {
         q.flag("has_clip", hasClip)
         q.flag("has_snapshot", hasSnapshot)
         q.flag("in_progress", inProgress)
-        q.flag("favorites", favorites)
+        q.flag("favorites", favoritesFilter)
         q.add("min_score", minScore.map(Timestamp.plain))
         q.add("max_score", maxScore.map(Timestamp.plain))
         // Older versions inline base64 thumbnails unless told not to; 0.18 ignores it.

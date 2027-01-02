@@ -199,8 +199,8 @@ final class ClientTests: XCTestCase {
         try await c.endEvent(id, at: Timestamp(3.25))
         try await c.setSubLabel(id, to: "Alice", score: 0.8)
         try await c.setDescription(id, to: "hi")
-        try await c.unretainEvent(id)
-        try await c.retainEvent(id)
+        try await (c as any RetainCalls).unretainEvent(id)
+        try await (c as any RetainCalls).retainEvent(id)
         try await c.markReviewed(["r1", "r2"])
         await assertThrows(try await c.deleteEvent(id)) { XCTAssertEqual($0, .rejected("Event is in progress")) }
         await assertThrows(try await c.markUnreviewed([]))
@@ -228,7 +228,7 @@ final class ClientTests: XCTestCase {
             XCTAssertEqual($0, .rejected("create event: no event_id in the response"))
         }
         StubProtocol.reset { _ in .init(200, "") }
-        try await c.retainEvent("x")
+        try await (c as any RetainCalls).retainEvent("x")
     }
 
     func testReviews() async throws {
